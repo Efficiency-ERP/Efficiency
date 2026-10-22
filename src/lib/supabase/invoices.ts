@@ -4,7 +4,7 @@ import { castJson } from "@/lib/utils"
 import type {
   Article, Invoice, InvoiceType, InvoiceDirection, InvoiceLine, ConsignmentLine, ConsignmentBalance,
   ConsignmentPackaging, Consignment, Delivery, DeliveryLine, Order, OrderLine, OrderType, Issue, IssueLine,
-  Quote, QuoteLine, QuoteStatus, DocumentStatus, TaxCharge, DocumentCharge, InvoiceTotals, DocumentAttributes, CounterpartyKind, PaymentMethod, Json,
+  Quote, QuoteLine, QuoteStatus, DocumentStatus, DocumentFlow, TaxCharge, DocumentCharge, InvoiceTotals, DocumentAttributes, CounterpartyKind, PaymentMethod, Json,
 } from "@/types/database"
 
 // ============================================
@@ -168,6 +168,17 @@ type InvoiceInput = {
   original_invoice_id?: string | null
   notes?: string | null
   charges?: DocumentCharge[]
+  // Set when this invoice is the other side of a sister organization's
+  // interco invoice (supabase/23-interco-mirror.sql checks the pair).
+  mirror_of_invoice_id?: string | null
+  // A copy keeps its original's totals verbatim rather than recomputing them:
+  // lines don't store the transfer price a tax may have been based on, and
+  // the two sides of one invoice must never disagree on what it is worth.
+  totals?: InvoiceTotals
+  // A copy is the other side of its original on both axes, whatever the
+  // original's direction was overridden to — so it says so rather than
+  // leaving flow to be inferred from direction below.
+  flow?: DocumentFlow
 }
 
 export async function getInvoices(organizationId?: string): Promise<Invoice[]> {
@@ -204,6 +215,63 @@ export async function getCorrectionsForInvoice(invoiceId: string): Promise<Invoi
 
   if (error) throw error
   return data || []
+}
+
+// The other side of an interco invoice, once its counterparty has booked it.
+export async function getMirrorOf(invoiceId: string): Promise<Invoice | null> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from("documents")
+    .select("*")
+    .eq("kind", "invoice")
+    .eq("mirror_of_document_id", invoiceId)
+    .maybeSingle()
+
+  if (error) throw error
+  return data
+}
+
+// The invoice on the other side of an interco invoice, whichever of the two
+// was recorded first — or null when it is not booked there yet.
+export async function getCounterpartInvoice(invoice: Invoice): Promise<Invoice | null> {
+  return invoice.mirror_of_document_id ? getInvoice(invoice.mirror_of_document_id) : getMirrorOf(invoice.id)
+}
+
+// Interco invoices still waiting for their counterparty to book them:
+// recorded by one of our organizations against another one's entry, not a
+// copy themselves, and with no copy yet. organizationByEntry maps each of our
+// organizations' contact entries to the organization (useMyOrganization).
+// With receivingOrganizationId, only those waiting on that organization.
+export async function getPendingIntercoInvoices(
+  organizationByEntry: Map<string, string>,
+  receivingOrganizationId?: string
+): Promise<Invoice[]> {
+  const entries = [...organizationByEntry.entries()]
+    .filter(([, organizationId]) => !receivingOrganizationId || organizationId === receivingOrganizationId)
+    .map(([entryId]) => entryId)
+  if (entries.length === 0) return []
+
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from("documents")
+    .select("*")
+    .eq("kind", "invoice")
+    .is("mirror_of_document_id", null)
+    .in("counterparty_id", entries)
+    .order("date", { ascending: true })
+  if (error) throw error
+
+  const candidates = (data || []).filter((inv) => organizationByEntry.get(inv.counterparty_id) !== inv.organization_id)
+  if (candidates.length === 0) return []
+
+  const { data: booked, error: bookedError } = await supabase
+    .from("documents")
+    .select("mirror_of_document_id")
+    .in("mirror_of_document_id", candidates.map((inv) => inv.id))
+  if (bookedError) throw bookedError
+
+  const bookedIds = new Set((booked || []).map((b) => b.mirror_of_document_id))
+  return candidates.filter((inv) => !bookedIds.has(inv.id))
 }
 
 export async function getInvoiceLines(invoiceId: string): Promise<InvoiceLine[]> {
@@ -307,10 +375,10 @@ export async function createInvoice(
   const supabase = createClient()
 
   const documentCharges = invoice.charges || []
-  const totals = computeInvoiceTotals(lines.map((l) => ({ ...l, tax_charges: l.tax_charges as unknown as TaxCharge[] })), documentCharges)
+  const totals = invoice.totals ?? computeInvoiceTotals(lines.map((l) => ({ ...l, tax_charges: l.tax_charges as unknown as TaxCharge[] })), documentCharges)
 
-  const flow: "sale" | "purchase" =
-    invoice.source_quote_id ? "sale" : invoice.source_order_id ? "purchase" : invoice.direction === "in" ? "sale" : "purchase"
+  const flow: "sale" | "purchase" = invoice.flow ??
+    (invoice.source_quote_id ? "sale" : invoice.source_order_id ? "purchase" : invoice.direction === "in" ? "sale" : "purchase")
 
   const attributes: DocumentAttributes = {
     payment_method: invoice.payment_method ?? null,
@@ -330,6 +398,7 @@ export async function createInvoice(
       organization_id: invoice.organization_id,
       counterparty_id: invoice.counterparty_id,
       source_document_id: invoice.source_quote_id || invoice.source_order_id || invoice.source_delivery_id || invoice.original_invoice_id || null,
+      mirror_of_document_id: invoice.mirror_of_invoice_id || null,
       attributes,
       notes: invoice.notes,
       totals,

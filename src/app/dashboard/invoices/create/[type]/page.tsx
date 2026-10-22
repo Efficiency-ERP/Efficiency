@@ -7,7 +7,7 @@ import { useContactsStore } from "@/contexts/contacts-store"
 import { useArticlesStore } from "@/contexts/articles-store"
 import { useMyOrganization } from "@/hooks/use-my-organization"
 import { useActionLog } from "@/hooks/use-action-log"
-import { createInvoice, getNextDocumentNumber, defaultDirectionFor, computeInvoiceTotals, consignmentsForLine, coveredQuantity, getConsignments, getInvoice, getInvoiceLines, getOrder, getOrderLines, getQuote, getQuoteLines, markOrderFinal, markQuoteAccepted } from "@/lib/supabase/invoices"
+import { createInvoice, getNextDocumentNumber, getPendingIntercoInvoices, defaultDirectionFor, computeInvoiceTotals, consignmentsForLine, coveredQuantity, getConsignments, getInvoice, getInvoiceLines, getOrder, getOrderLines, getQuote, getQuoteLines, markOrderFinal, markQuoteAccepted } from "@/lib/supabase/invoices"
 import type { ConsignmentCharge } from "@/lib/supabase/invoices"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -18,7 +18,7 @@ import { OrganizationBadge, organizationItemClassName, sortMyOrganizationsFirst 
 import { PAYMENT_METHODS, castJson } from "@/lib/utils"
 import { TaxChargesEditor, defaultTaxCharges, cloneTaxCharges, formatTaxCharges } from "@/components/tax-charges-editor"
 import { DocumentChargesEditor, stampCharge } from "@/components/document-charges-editor"
-import type { DocumentCharge, Json, PaymentMethod, TaxCharge, InvoiceDirection } from "@/types/database"
+import type { DocumentCharge, Invoice, Json, PaymentMethod, TaxCharge, InvoiceDirection } from "@/types/database"
 
 export default function CreateInvoiceFormPage({ params }: { params: Promise<{ type: string }> }) {
   const { type } = use(params)
@@ -27,7 +27,7 @@ export default function CreateInvoiceFormPage({ params }: { params: Promise<{ ty
   const { selectedOrgId } = useOrganizationSelection()
   const { contacts, organizations } = useContactsStore()
   const { articles, updateArticle: updateArticleInStore } = useArticlesStore()
-  const { isContactMyOrganization, isArticleMyOrganization } = useMyOrganization()
+  const { isContactMyOrganization, isArticleMyOrganization, organizationByContactId } = useMyOrganization()
   const logAction = useActionLog("invoices")
 
   const invoiceType = type as "standard" | "credit" | "debit"
@@ -64,6 +64,24 @@ export default function CreateInvoiceFormPage({ params }: { params: Promise<{ ty
   // the original purchase invoice did — same rule as standard invoices, no
   // carve-out for adjustments.
   const isMoneyOut = direction === "out"
+
+  // A purchase from a sister organization is that organization's sale, so
+  // its number comes from the seller's own sequence rather than being typed:
+  // the seller books its side under the same number (supabase/23-interco-mirror.sql).
+  const intercoSellerId = isMoneyOut ? organizationByContactId.get(counterpartyId) : undefined
+  const intercoSeller = intercoSellerId && intercoSellerId !== organizationId
+    ? organizations.find((o) => o.id === intercoSellerId)
+    : undefined
+  const [waitingFromSeller, setWaitingFromSeller] = useState<Invoice[]>([])
+
+  // If the seller already issued its invoices, booking those keeps one
+  // invoice per sale instead of a second, unrelated purchase.
+  useEffect(() => {
+    if (!intercoSeller || !organizationId) { setWaitingFromSeller([]); return }
+    getPendingIntercoInvoices(organizationByContactId, organizationId)
+      .then((pending) => setWaitingFromSeller(pending.filter((inv) => inv.organization_id === intercoSeller.id)))
+      .catch((err) => console.error(err))
+  }, [intercoSeller, organizationId, organizationByContactId])
 
   // Auto-select the issuing organization when there's only one to choose from
   // (the global organization filter already covers the case where one is pre-selected).
@@ -246,7 +264,7 @@ export default function CreateInvoiceFormPage({ params }: { params: Promise<{ ty
     if (!counterpartyId) { alert("Sélectionner un tiers"); return }
     if (lines.length === 0) { alert("Ajoutez au moins une ligne"); return }
     if (isAdjustment && !originalInvoiceId) { alert("Sélectionner la facture d'origine"); return }
-    if (isMoneyOut && !manualNumber.trim()) { alert("Saisissez le numéro de facture du fournisseur"); return }
+    if (isMoneyOut && !intercoSeller && !manualNumber.trim()) { alert("Saisissez le numéro de facture du fournisseur"); return }
 
     setLoading(true)
     try {
@@ -266,7 +284,9 @@ export default function CreateInvoiceFormPage({ params }: { params: Promise<{ ty
       const numberPrefix = invoiceType === "credit" ? "CN" : invoiceType === "debit" ? "DN" : "I"
       // A money-out invoice records what the supplier issued to us — their
       // number, not ours to generate.
-      const number = isMoneyOut ? manualNumber.trim() : await getNextDocumentNumber(organizationId, numberPrefix)
+      const number = intercoSeller
+        ? await getNextDocumentNumber(intercoSeller.id, numberPrefix)
+        : isMoneyOut ? manualNumber.trim() : await getNextDocumentNumber(organizationId, numberPrefix)
       const { invoice, updatedArticles } = await createInvoice(
         {
           number,
@@ -388,8 +408,10 @@ export default function CreateInvoiceFormPage({ params }: { params: Promise<{ ty
             </div>
             <div className="grid grid-cols-3 gap-4">
               <div className="grid gap-2">
-                <Label>Number{isMoneyOut ? " *" : ""}</Label>
-                {isMoneyOut ? (
+                <Label>Number{isMoneyOut && !intercoSeller ? " *" : ""}</Label>
+                {intercoSeller ? (
+                  <div className="text-sm text-muted-foreground py-2">Attribué dans la numérotation de {intercoSeller.name} à l&apos;enregistrement</div>
+                ) : isMoneyOut ? (
                   <Input value={manualNumber} onChange={(e) => setManualNumber(e.target.value)} placeholder="Numéro de facture du fournisseur" />
                 ) : (
                   <div className="text-sm text-muted-foreground py-2">Généré automatiquement à l&apos;enregistrement</div>
@@ -398,6 +420,18 @@ export default function CreateInvoiceFormPage({ params }: { params: Promise<{ ty
               <div className="grid gap-2"><Label>Date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
               <div className="grid gap-2"><Label>Échéance</Label><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></div>
             </div>
+            {intercoSeller && waitingFromSeller.length > 0 && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/20">
+                {intercoSeller.name} a déjà émis {waitingFromSeller.length === 1 ? "une facture qui attend" : `${waitingFromSeller.length} factures qui attendent`} d&apos;être comptabilisée{waitingFromSeller.length === 1 ? "" : "s"} ici :{" "}
+                {waitingFromSeller.map((inv, i) => (
+                  <Fragment key={inv.id}>
+                    {i > 0 && ", "}
+                    <button type="button" className="underline hover:no-underline" onClick={() => router.push(`/dashboard/invoices/${inv.id}/book`)}>{inv.number}</button>
+                  </Fragment>
+                ))}
+                . Comptabilisez-la plutôt que de saisir un nouvel achat.
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-4">
               <div className="grid gap-2">
                 <Label>Mode de paiement</Label>

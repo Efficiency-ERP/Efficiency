@@ -10,7 +10,8 @@ import { useRouter } from "next/navigation"
 import { formatTND, castJson, paymentMethodLabel } from "@/lib/utils"
 import { formatTaxCharges } from "@/components/tax-charges-editor"
 import { DocumentAttachments } from "@/components/document-attachments"
-import { getInvoice, getInvoiceLines, getConsignments, getCorrectionsForInvoice } from "@/lib/supabase/invoices"
+import { getInvoice, getInvoiceLines, getConsignments, getCorrectionsForInvoice, getCounterpartInvoice } from "@/lib/supabase/invoices"
+import { useMyOrganization } from "@/hooks/use-my-organization"
 import { isSelfIssued } from "@/lib/documents/print-config"
 import type { Invoice, InvoiceLine, ConsignmentLine, InvoiceTotals, TaxCharge, DocumentAttributes } from "@/types/database"
 
@@ -18,11 +19,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const { id } = use(params)
   const router = useRouter()
   const { contacts, organizations } = useContactsStore()
+  const { isInterco, organizationByContactId } = useMyOrganization()
   const [invoice, setInvoice] = useState<Invoice | null>(null)
   const [lines, setLines] = useState<InvoiceLine[]>([])
   const [consignments, setConsignments] = useState<ConsignmentLine[]>([])
   const [corrections, setCorrections] = useState<Invoice[]>([])
   const [originalInvoice, setOriginalInvoice] = useState<Invoice | null>(null)
+  // The same interco invoice as booked by the other organization.
+  const [counterpart, setCounterpart] = useState<Invoice | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -31,16 +35,18 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         const inv = await getInvoice(id)
         setInvoice(inv)
         if (inv) {
-          const [lns, cons, corr, orig] = await Promise.all([
+          const [lns, cons, corr, orig, other] = await Promise.all([
             getInvoiceLines(inv.id),
             getConsignments(inv.id),
             getCorrectionsForInvoice(inv.id),
             inv.subtype !== "standard" && inv.source_document_id ? getInvoice(inv.source_document_id) : Promise.resolve(null),
+            getCounterpartInvoice(inv),
           ])
           setLines(lns)
           setConsignments(cons)
           setCorrections(corr)
           setOriginalInvoice(orig)
+          setCounterpart(other)
         }
       } catch (err) {
         console.error(err)
@@ -64,6 +70,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   )
 
   const totals = castJson<InvoiceTotals>(invoice.totals)
+  const otherSide = organizations.find((o) => o.id === (counterpart?.organization_id ?? organizationByContactId.get(invoice.counterparty_id)))
+  const awaitingOtherSide = isInterco(invoice) && !counterpart
 
   return (
     <div className="space-y-6">
@@ -73,6 +81,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           <p className="text-muted-foreground">{invoice.date}</p>
         </div>
         <div className="flex gap-2">
+          {awaitingOtherSide && (
+            <Button onClick={() => router.push(`/dashboard/invoices/${invoice.id}/book`)}>
+              Comptabiliser chez {otherSide?.name}
+            </Button>
+          )}
           {invoice.subtype === "standard" && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -101,6 +114,18 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           <div><span className="text-muted-foreground">Vente/Achat :</span> <Badge variant={invoice.direction === "in" ? "default" : "destructive"}>{invoice.direction === "in" ? "Vente" : "Achat"}</Badge></div>
           <div><span className="text-muted-foreground">Échéance :</span> {invoice.due_date || "N/A"}</div>
           <div><span className="text-muted-foreground">Mode de paiement:</span> {paymentMethodLabel(castJson<DocumentAttributes>(invoice.attributes).payment_method)}</div>
+          {isInterco(invoice) && (
+            <div>
+              <span className="text-muted-foreground">{invoice.mirror_of_document_id ? "Copie de la facture" : `Chez ${otherSide?.name ?? "l'autre organisation"}`} :</span>{" "}
+              {counterpart ? (
+                <button className="underline hover:no-underline" onClick={() => router.push(`/dashboard/invoices/${counterpart.id}`)}>
+                  {invoice.mirror_of_document_id ? `${counterpart.number} (${otherSide?.name})` : `comptabilisée — ${counterpart.number}`}
+                </button>
+              ) : (
+                <span className="text-amber-600">pas encore comptabilisée</span>
+              )}
+            </div>
+          )}
           {originalInvoice && (
             <div>
               <span className="text-muted-foreground">Corrige la facture :</span>{" "}

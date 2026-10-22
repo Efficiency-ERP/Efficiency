@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/client"
-import type { Article } from "@/types/database"
+import type { Article, ArticleLink } from "@/types/database"
 
 export async function getArticles(organizationId?: string): Promise<Article[]> {
   const supabase = createClient()
@@ -74,4 +74,29 @@ export async function toggleArticleActive(id: string): Promise<Article> {
 
   if (error) throw error
   return data
+}
+
+// Verified matches between a sister organization's article and this
+// organization's own (supabase/23-interco-mirror.sql), so an interco invoice
+// booked here comes up already tied to our articles the next time.
+export async function getArticleLinks(targetOrganizationId: string): Promise<ArticleLink[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from("article_links")
+    .select("*")
+    .eq("target_organization_id", targetOrganizationId)
+
+  if (error) throw error
+  return data || []
+}
+
+// A later choice replaces the earlier one for the same pair.
+export async function saveArticleLinks(links: Omit<ArticleLink, "updated_at">[]): Promise<void> {
+  if (links.length === 0) return
+  const supabase = createClient()
+  const { error } = await supabase
+    .from("article_links")
+    .upsert(links, { onConflict: "source_article_id,target_organization_id" })
+
+  if (error) throw error
 }

@@ -37,5 +37,5 @@ export function useMyOrganization() {
     )
   }
 
-  return { myOrgIds, isContactMyOrganization, isArticleMyOrganization, isInterco }
+  return { myOrgIds, organizationByContactId, isContactMyOrganization, isArticleMyOrganization, isInterco }
 }

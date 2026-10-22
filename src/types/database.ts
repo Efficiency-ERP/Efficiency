@@ -213,6 +213,7 @@ export interface Database {
           charges: Json
           notes: string | null
           source_document_id: string | null
+          mirror_of_document_id: string | null
           attributes: Json
           created_at: string
         }
@@ -232,6 +233,7 @@ export interface Database {
           charges?: Json
           notes?: string | null
           source_document_id?: string | null
+          mirror_of_document_id?: string | null
           attributes?: Json
           created_at?: string
         }
@@ -251,6 +253,7 @@ export interface Database {
           charges?: Json
           notes?: string | null
           source_document_id?: string | null
+          mirror_of_document_id?: string | null
           attributes?: Json
         }
       }
@@ -475,6 +478,26 @@ export interface Database {
           organization_id?: string | null
         }
       }
+      article_links: {
+        Row: {
+          source_article_id: string
+          target_organization_id: string
+          target_article_id: string
+          updated_at: string
+        }
+        Insert: {
+          source_article_id: string
+          target_organization_id: string
+          target_article_id: string
+          updated_at?: string
+        }
+        Update: {
+          source_article_id?: string
+          target_organization_id?: string
+          target_article_id?: string
+          updated_at?: string
+        }
+      }
       stock_movements: {
         Row: {
           id: string
@@ -560,6 +583,7 @@ export type Profile = Database["public"]["Tables"]["profiles"]["Row"]
 export type UserTenant = Database["public"]["Tables"]["user_tenants"]["Row"]
 export type Log = Database["public"]["Tables"]["logs"]["Row"]
 export type StockMovement = Database["public"]["Tables"]["stock_movements"]["Row"]
+export type ArticleLink = Database["public"]["Tables"]["article_links"]["Row"]
 
 // Address and contact types from JSONB
 export interface Address {
