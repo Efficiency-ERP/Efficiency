@@ -288,7 +288,6 @@ export type Database = {
           family_id: string | null
           id: string
           labels: NonNullable<Json>
-          markup_percent: number | null
           name: string
           nature: string
           organization_id: string | null
@@ -309,7 +308,6 @@ export type Database = {
           family_id?: string | null
           id?: string
           labels?: NonNullable<Json>
-          markup_percent?: number | null
           name: string
           nature: string
           organization_id?: string | null
@@ -329,7 +327,6 @@ export type Database = {
           family_id?: string | null
           id?: string
           labels?: NonNullable<Json>
-          markup_percent?: number | null
           name?: string
           nature?: string
           organization_id?: string | null
@@ -1397,7 +1394,6 @@ export type Database = {
           family_id: string | null
           id: string | null
           labels: Json | null
-          markup_percent: number | null
           name: string | null
           nature: string | null
           organization_id: string | null
