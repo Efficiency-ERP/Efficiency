@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { useMyOrganization } from "@/hooks/use-my-organization"
@@ -12,7 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { useRouter } from "next/navigation"
 import { formatTND, castJson } from "@/lib/utils"
 import { getInvoices, correctionSign, netCashFlow } from "@/lib/supabase/invoices"
-import type { Invoice, InvoiceTotals, InvoiceType } from "@/types/database"
+import type { Invoice, InvoiceTotals, InvoiceType } from "@/types/legacy-database"
 
 export default function AllInvoicesPage() {
   const router = useRouter()

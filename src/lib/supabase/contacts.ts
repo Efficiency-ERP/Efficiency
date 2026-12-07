@@ -1,73 +1,117 @@
 import { createClient } from "@/lib/supabase/client"
-import type { Contact, Organization } from "@/types/database"
+import type {
+  Contact, ContactRoleName, ContactTerms, Insert, Organization, Update,
+} from "@/types/database"
 
-// Logo, bank details and the stamp amount are set later on the edit screen,
-// not at creation.
-type NewOrganization = Omit<Organization, "id" | "tenant_id" | "created_at" | "logo_path" | "bank_details" | "stamp_duty">
+// A contact belongs to the whole group (tenant); its roles say what it is
+// (customer, supplier, ...); its terms are set per company.
+export type ContactWithRoles = Contact & { roles: ContactRoleName[] }
 
-// Every contact of the caller's tenants. Deciding which ones an organization
-// may trade with (not its own entry) is the caller's job.
-export async function getContacts(): Promise<Contact[]> {
+type ContactRow = Contact & { contact_roles: { role: string }[] | null }
+
+function withRoles(row: ContactRow): ContactWithRoles {
+  const { contact_roles, ...contact } = row
+  return { ...contact, roles: (contact_roles ?? []).map((r) => r.role as ContactRoleName) }
+}
+
+// Every contact of the caller's groups, active or not (the screens filter).
+export async function getContacts(): Promise<ContactWithRoles[]> {
   const supabase = createClient()
   const { data, error } = await supabase
     .from("contacts")
-    .select("*")
-    .eq("archived", false)
-    .order("company_name")
+    .select("*, contact_roles(role)")
+    .order("display_name")
+  if (error) throw error
+  return (data || []).map((r) => withRoles(r as ContactRow))
+}
+
+export async function getContact(id: string): Promise<ContactWithRoles | null> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from("contacts")
+    .select("*, contact_roles(role)")
+    .eq("id", id)
+    .maybeSingle()
+  if (error) throw error
+  return data ? withRoles(data as ContactRow) : null
+}
+
+// Roles are saved as rows: add the missing ones, remove the others.
+async function saveRoles(contactId: string, roles: ContactRoleName[]): Promise<void> {
+  const supabase = createClient()
+  const { data: current, error } = await supabase
+    .from("contact_roles").select("id, role").eq("contact_id", contactId)
+  if (error) throw error
+  const have = new Set((current || []).map((r) => r.role))
+  const toAdd = roles.filter((r) => !have.has(r))
+  const toRemove = (current || []).filter((r) => !roles.includes(r.role as ContactRoleName)).map((r) => r.id)
+  if (toAdd.length) {
+    const { error: e } = await supabase.from("contact_roles").insert(toAdd.map((role) => ({ contact_id: contactId, role })))
+    if (e) throw e
+  }
+  if (toRemove.length) {
+    const { error: e } = await supabase.from("contact_roles").delete().in("id", toRemove)
+    if (e) throw e
+  }
+}
+
+export async function createContact(contact: Insert<"contacts">, roles: ContactRoleName[]): Promise<ContactWithRoles> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("contacts").insert(contact).select().single()
+  if (error) throw error
+  await saveRoles(data.id, roles)
+  return { ...data, roles }
+}
+
+export async function updateContact(id: string, patch: Update<"contacts">, roles?: ContactRoleName[]): Promise<ContactWithRoles> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("contacts").update(patch).eq("id", id).select("*, contact_roles(role)").single()
+  if (error) throw error
+  if (roles) {
+    await saveRoles(id, roles)
+    return { ...withRoles(data as ContactRow), roles }
+  }
+  return withRoles(data as ContactRow)
+}
+
+// Contacts are deactivated, not deleted: documents will refer to them.
+export async function setContactActive(id: string, active: boolean): Promise<void> {
+  const supabase = createClient()
+  const { error } = await supabase.from("contacts").update({ active }).eq("id", id)
+  if (error) throw error
+}
+
+// ---- Terms per company ------------------------------------------------
+
+export async function getContactTerms(contactId: string): Promise<ContactTerms[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("contact_terms").select("*").eq("contact_id", contactId)
   if (error) throw error
   return data || []
 }
 
-export async function getContact(id: string): Promise<Contact | null> {
+export async function saveContactTerms(terms: Insert<"contact_terms">): Promise<ContactTerms> {
   const supabase = createClient()
   const { data, error } = await supabase
-    .from("contacts")
-    .select("*")
-    .eq("id", id)
-    .single()
-
-  if (error) throw error
-  return data
-}
-
-export async function createContact(contact: Omit<Contact, "id" | "created_at" | "is_internal_org">): Promise<Contact> {
-  const supabase = createClient()
-  const { data, error } = await supabase
-    .from("contacts")
-    .insert(contact)
+    .from("contact_terms")
+    .upsert(terms, { onConflict: "organization_id,contact_id" })
     .select()
     .single()
-
   if (error) throw error
   return data
 }
 
-export async function updateContact(id: string, patch: Partial<Contact>): Promise<Contact> {
+export async function deleteContactTerms(id: string): Promise<void> {
   const supabase = createClient()
-  const { data, error } = await supabase
-    .from("contacts")
-    .update(patch)
-    .eq("id", id)
-    .select()
-    .single()
-
-  if (error) throw error
-  return data
-}
-
-export async function archiveContact(id: string): Promise<void> {
-  const supabase = createClient()
-  const { error } = await supabase
-    .from("contacts")
-    .update({ archived: true })
-    .eq("id", id)
-
+  const { error } = await supabase.from("contact_terms").delete().eq("id", id)
   if (error) throw error
 }
+
+// ---- Companies ---------------------------------------------------------
 
 const LOGO_BUCKET = "organization-logos"
 
-export async function updateOrganization(id: string, patch: Partial<Organization>): Promise<Organization> {
+export async function updateOrganization(id: string, patch: Update<"organizations">): Promise<Organization> {
   const supabase = createClient()
   const { data, error } = await supabase
     .from("organizations")
@@ -80,8 +124,9 @@ export async function updateOrganization(id: string, patch: Partial<Organization
   return data
 }
 
-// Objects are keyed by organization id first, which is what the bucket's RLS
-// policies match on (see supabase/17-organization-identity.sql).
+// Logo storage: the V1 bucket and attachments table come with the documents
+// slice. Until then these are only used by the hidden print screens.
+// Objects are keyed by organization id first.
 export async function uploadOrganizationLogo(file: File, organizationId: string): Promise<string> {
   const supabase = createClient()
   const extension = file.name.split(".").pop()
@@ -143,29 +188,14 @@ export async function getOrganizations(): Promise<Organization[]> {
   const { data, error } = await supabase
     .from("organizations")
     .select("*")
-    .order("name")
+    .order("legal_name")
 
   if (error) throw error
   return data || []
 }
 
-// Creates an organization and its internal contact in one transaction, through
-// create_organization (supabase/21-organizations-in-tenant.sql). With a tenant
-// id it joins that group — admins only, as the database enforces. With null it
-// is first-time onboarding: a new group with the caller as its admin, which
-// the database allows only for someone who belongs to no group yet.
-//
-// This cannot be done as client-side inserts: reading a new tenant or a new
-// organization back in the same statement fails its SELECT policy.
-export async function createOrganization(
-  org: NewOrganization,
-  tenantId: string | null
-): Promise<{ organization: Organization; contact: Contact }> {
-  const supabase = createClient()
-  const { data, error } = await supabase.rpc("create_organization", {
-    p_tenant_id: tenantId,
-    p_org: org,
-  })
-  if (error) throw error
-  return data as { organization: Organization; contact: Contact }
+// Adding a company comes in a later slice (the add screen is hidden until
+// then). Kept so the hidden legacy screen still builds.
+export async function createOrganization(): Promise<never> {
+  throw new Error("Adding a company is not available yet")
 }

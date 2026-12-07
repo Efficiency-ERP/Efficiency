@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { useState, Fragment } from "react"
@@ -17,7 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { OrganizationBadge, organizationItemClassName, sortMyOrganizationsFirst } from "@/components/organization-option"
 import { castJson } from "@/lib/utils"
 import { TaxChargesEditor, defaultTaxCharges, cloneTaxCharges, formatTaxCharges } from "@/components/tax-charges-editor"
-import type { Json, TaxCharge } from "@/types/database"
+import type { Json, TaxCharge } from "@/types/legacy-database"
 
 export default function CreateQuotePage() {
   const router = useRouter()

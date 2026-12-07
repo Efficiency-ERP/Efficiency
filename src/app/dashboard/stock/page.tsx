@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
@@ -10,7 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { useRouter } from "next/navigation"
-import type { StockMovement, StockMovementSourceType } from "@/types/database"
+import type { StockMovement, StockMovementSourceType } from "@/types/legacy-database"
 import type { ColumnDef } from "@tanstack/react-table"
 import { SectionTabs } from "@/components/section-tabs"
 import { ARTICLES_TABS } from "@/lib/section-tabs-config"

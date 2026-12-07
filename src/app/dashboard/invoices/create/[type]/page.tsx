@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { use, useState, useEffect, Fragment } from "react"
@@ -18,7 +19,7 @@ import { OrganizationBadge, organizationItemClassName, sortMyOrganizationsFirst 
 import { PAYMENT_METHODS, castJson } from "@/lib/utils"
 import { TaxChargesEditor, defaultTaxCharges, cloneTaxCharges, formatTaxCharges } from "@/components/tax-charges-editor"
 import { DocumentChargesEditor, stampCharge } from "@/components/document-charges-editor"
-import type { DocumentCharge, Json, PaymentMethod, TaxCharge, InvoiceDirection } from "@/types/database"
+import type { DocumentCharge, Json, PaymentMethod, TaxCharge, InvoiceDirection } from "@/types/legacy-database"
 
 export default function CreateInvoiceFormPage({ params }: { params: Promise<{ type: string }> }) {
   const { type } = use(params)

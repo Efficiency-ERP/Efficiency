@@ -3,6 +3,7 @@
 import React, { createContext, useContext } from "react"
 import { Home, FileText, FileSignature, Users, Newspaper, ShoppingCart } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
+import { isLegacyRoute } from "@/lib/v1-scope"
 
 export interface NavigationItem {
   title: string
@@ -29,7 +30,7 @@ const NavigationContext = createContext<NavigationContextType | undefined>(undef
 // Articles) are reached via the SectionTabs strip at the top of each page,
 // not as separate sidebar entries — Invoices stays flat since it's shared
 // by both flows, not owned by either side.
-const navigationItems: NavigationItem[] = [
+const allNavigationItems: NavigationItem[] = [
   {
     title: "Tableau de bord",
     url: "/dashboard",
@@ -61,9 +62,12 @@ const navigationItems: NavigationItem[] = [
     title: "Articles",
     url: "/dashboard/articles",
     icon: Newspaper,
-    activePaths: ["/dashboard/stock", "/dashboard/issues"],
+    activePaths: ["/dashboard/price-lists", "/dashboard/stock", "/dashboard/issues"],
   },
 ]
+
+// Sections whose screens are not yet on V1 are left out of the menu.
+const navigationItems = allNavigationItems.filter((item) => !isLegacyRoute(item.url))
 
 function findNavigationItem(items: NavigationItem[], path: string): NavigationItem | null {
   for (const item of items) {
@@ -105,6 +109,9 @@ function generateBreadcrumbs(path: string): Array<{ label: string; href: string;
     breadcrumbs.push({ label: "Factures", href: "/dashboard/invoices", isLast: true })
   } else if (pathSegments.includes("contacts")) {
     breadcrumbs.push({ label: "Contacts", href: "/dashboard/contacts", isLast: true })
+  } else if (pathSegments.includes("price-lists")) {
+    breadcrumbs.push({ label: "Articles", href: "/dashboard/articles", isLast: false })
+    breadcrumbs.push({ label: "Tarifs", href: "/dashboard/price-lists", isLast: true })
   } else if (pathSegments.includes("articles")) {
     breadcrumbs.push({ label: "Articles", href: "/dashboard/articles", isLast: true })
   } else if (pathSegments.includes("stock")) {

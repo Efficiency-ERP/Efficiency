@@ -1,50 +1,71 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { useArticlesStore } from "@/contexts/articles-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
-import { useMyOrganization } from "@/hooks/use-my-organization"
+import { useUser } from "@/contexts/user-context"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
-import { OrganizationBadge } from "@/components/organization-option"
 import { useRouter } from "next/navigation"
-import type { Article, Stock, Consignment, TaxCharge } from "@/types/database"
 import type { ColumnDef } from "@tanstack/react-table"
-import { castJson } from "@/lib/utils"
-import { formatTaxCharges } from "@/components/tax-charges-editor"
 import { SectionTabs } from "@/components/section-tabs"
 import { ARTICLES_TABS } from "@/lib/section-tabs-config"
+import { getDefaultPrices, type ArticleWithTaxes } from "@/lib/supabase/articles"
+import { ARTICLE_NATURE_LABELS, formatAmount, frLabel, label, organizationName } from "@/lib/labels"
+import type { ArticleNature } from "@/types/database"
 
 export default function ListArticlesPage() {
   const router = useRouter()
-  const { articles, loading } = useArticlesStore()
+  const { articles, units, taxes, families, loading } = useArticlesStore()
+  const { organizations } = useUser()
   const { selectedOrgId } = useOrganizationSelection()
-  const { isArticleMyOrganization } = useMyOrganization()
   const [search, setSearch] = useState("")
-  const [typeFilter, setTypeFilter] = useState<string>("all")
-  const [consignmentFilter, setConsignmentFilter] = useState<string>("all")
+  const [natureFilter, setNatureFilter] = useState<string>("all")
+  const [familyFilter, setFamilyFilter] = useState<string>("all")
+  const [showInactive, setShowInactive] = useState(false)
+  const [prices, setPrices] = useState<Map<string, number> | null>(null)
+
+  // Prices are per company: shown when one company is selected.
+  useEffect(() => {
+    let cancelled = false
+    setPrices(null)
+    if (selectedOrgId === "all") return
+    getDefaultPrices(selectedOrgId)
+      .then((p) => { if (!cancelled) setPrices(p) })
+      .catch((err) => console.error("Failed to load prices:", err))
+    return () => { cancelled = true }
+  }, [selectedOrgId, articles])
+
+  const unitCode = (id: string) => {
+    const u = units.find((x) => x.id === id)
+    return u ? frLabel(u.labels, u.code) : ""
+  }
+  const salesTaxes = (a: ArticleWithTaxes) =>
+    a.taxes.filter((t) => t.flow === "sales")
+      .map((t) => taxes.find((x) => x.id === t.tax_id))
+      .filter(Boolean)
+      .map((t) => (t!.rate !== null ? `${t!.code.replace("TN-", "")}` : t!.code))
+      .join(", ")
 
   const filteredArticles = useMemo(() => {
     return articles.filter((a) => {
+      if (!showInactive && !a.active) return false
       if (search) {
         const q = search.toLowerCase()
-        if (!a.code.toLowerCase().includes(q) && !a.designation.toLowerCase().includes(q)) return false
+        if (!a.code.toLowerCase().includes(q) && !a.name.toLowerCase().includes(q)) return false
       }
-      if (typeFilter !== "all" && a.type !== typeFilter) return false
-      if (consignmentFilter !== "all") {
-        const hasConsignment = (a.consignment as { enabled: boolean })?.enabled
-        if (consignmentFilter === "yes" && !hasConsignment) return false
-        if (consignmentFilter === "no" && hasConsignment) return false
-      }
-      if (selectedOrgId !== "all" && a.organization_id !== selectedOrgId) return false
+      if (natureFilter !== "all" && a.nature !== natureFilter) return false
+      if (familyFilter !== "all" && a.family_id !== familyFilter) return false
+      // A company sees the shared articles and its own.
+      if (selectedOrgId !== "all" && a.organization_id !== null && a.organization_id !== selectedOrgId) return false
       return true
     })
-  }, [articles, search, typeFilter, consignmentFilter, selectedOrgId])
+  }, [articles, search, natureFilter, familyFilter, showInactive, selectedOrgId])
 
-  const columns: ColumnDef<Article>[] = [
+  const columns: ColumnDef<ArticleWithTaxes>[] = [
     {
       accessorKey: "code",
       header: "Code",
@@ -55,52 +76,53 @@ export default function ListArticlesPage() {
       ),
     },
     {
-      accessorKey: "designation",
+      accessorKey: "name",
       header: "Désignation",
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
-          {row.original.designation}
-          <Badge variant="outline">{row.original.type}</Badge>
-          {isArticleMyOrganization(row.original) && <OrganizationBadge />}
+          {row.original.name}
+          {!row.original.active && <Badge variant="outline">Désactivé</Badge>}
         </div>
       ),
     },
     {
-      accessorKey: "unit",
+      accessorKey: "nature",
+      header: "Nature",
+      cell: ({ row }) => label(ARTICLE_NATURE_LABELS, row.original.nature),
+    },
+    {
+      id: "family",
+      header: "Famille",
+      cell: ({ row }) => families.find((f) => f.id === row.original.family_id)?.name ?? "-",
+    },
+    {
+      id: "unit",
       header: "Unité",
-      cell: ({ row }) => row.original.unit || "-",
+      cell: ({ row }) => unitCode(row.original.base_unit_id),
     },
     {
-      accessorKey: "unit_price_puht",
-      header: "PUHT",
-      cell: ({ row }) => `${row.original.unit_price_puht} TND`,
+      id: "taxes",
+      header: "Taxes (vente)",
+      cell: ({ row }) => salesTaxes(row.original) || "-",
     },
     {
-      accessorKey: "transfer_price",
-      header: "Transfert",
-      cell: ({ row }) => `${row.original.transfer_price} TND`,
+      id: "scope",
+      header: "Disponible pour",
+      cell: ({ row }) => row.original.organization_id
+        ? <Badge variant="secondary">{organizationName(organizations.find((o) => o.id === row.original.organization_id))}</Badge>
+        : <Badge variant="outline">Toutes les sociétés</Badge>,
     },
-    {
-      accessorKey: "tax_charges",
-      header: "Taxes",
-      cell: ({ row }) => formatTaxCharges(castJson<TaxCharge[]>(row.original.tax_charges)),
-    },
-    {
-      accessorKey: "stock",
-      header: "Stock",
+    ...(selectedOrgId !== "all" ? [{
+      id: "price",
+      header: "Prix HT",
       cell: ({ row }) => {
-        const stock = castJson<Stock>(row.original.stock)
-        return `${stock.onHand} / ${stock.minStock}`
+        const p = prices?.get(row.original.id)
+        if (prices === null) return "…"
+        return p !== undefined
+          ? `${formatAmount(p)} DT`
+          : <span className="text-amber-700">Sans prix</span>
       },
-    },
-    {
-      accessorKey: "consignment",
-      header: "Consign.",
-      cell: ({ row }) => {
-        const consignment = castJson<Consignment>(row.original.consignment)
-        return consignment.enabled ? <Badge variant="default">Oui</Badge> : <Badge variant="secondary">Non</Badge>
-      },
-    },
+    } as ColumnDef<ArticleWithTaxes>] : []),
   ]
 
   return (
@@ -114,26 +136,33 @@ export default function ListArticlesPage() {
         <div className="text-muted-foreground">Chargement des articles...</div>
       ) : (
         <>
-          <div className="flex gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <Input placeholder="Rechercher par code ou désignation..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
-            <Select value={typeFilter} onValueChange={setTypeFilter}>
-              <SelectTrigger className="w-[150px]"><SelectValue placeholder="Tous les types" /></SelectTrigger>
+            <Select value={natureFilter} onValueChange={setNatureFilter}>
+              <SelectTrigger className="w-[190px]"><SelectValue placeholder="Toutes les natures" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Tous les types</SelectItem>
-                <SelectItem value="product">Produit</SelectItem>
-                <SelectItem value="service">Service</SelectItem>
+                <SelectItem value="all">Toutes les natures</SelectItem>
+                {(Object.keys(ARTICLE_NATURE_LABELS) as ArticleNature[]).map((n) => (
+                  <SelectItem key={n} value={n}>{ARTICLE_NATURE_LABELS[n]}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
-            <Select value={consignmentFilter} onValueChange={setConsignmentFilter}>
-              <SelectTrigger className="w-[150px]"><SelectValue placeholder="Consign." /></SelectTrigger>
+            <Select value={familyFilter} onValueChange={setFamilyFilter}>
+              <SelectTrigger className="w-[190px]"><SelectValue placeholder="Toutes les familles" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Tous</SelectItem>
-                <SelectItem value="yes">Oui</SelectItem>
-                <SelectItem value="no">Non</SelectItem>
+                <SelectItem value="all">Toutes les familles</SelectItem>
+                {families.map((f) => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}
               </SelectContent>
             </Select>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+              Afficher les articles désactivés
+            </label>
           </div>
-          <DataTable columns={columns} data={filteredArticles} filterColumn="code" filterPlaceholder="Filter articles..." />
+          {selectedOrgId === "all" && (
+            <p className="text-sm text-muted-foreground">Choisissez une société dans le sélecteur pour voir ses prix.</p>
+          )}
+          <DataTable columns={columns} data={filteredArticles} filterColumn="code" filterPlaceholder="Filtrer les articles..." />
         </>
       )}
     </div>

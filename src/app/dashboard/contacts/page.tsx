@@ -1,99 +1,93 @@
 "use client"
 
-import { partyTypeLabel } from "@/components/party-type-field"
 import { useState, useMemo } from "react"
 import { useContactsStore } from "@/contexts/contacts-store"
-import { useOrganizationSelection } from "@/contexts/organization-context"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { useRouter } from "next/navigation"
-import { partyTypeSuggestions } from "@/components/party-type-field"
-import type { Contact } from "@/types/database"
+import { CONTACT_ROLES } from "@/components/contact-form"
+import { CONTACT_ROLE_LABELS, CONTACT_TYPE_LABELS, label } from "@/lib/labels"
+import type { ContactWithRoles } from "@/lib/supabase/contacts"
 import type { ColumnDef } from "@tanstack/react-table"
 
 export default function ListContactsPage() {
   const router = useRouter()
   const { contacts, loading } = useContactsStore()
-  const { selectedOrgId } = useOrganizationSelection()
   const [search, setSearch] = useState("")
-  const [typeFilter, setTypeFilter] = useState<string>("all")
-  const customTypes = useMemo(() => partyTypeSuggestions(contacts), [contacts])
+  const [roleFilter, setRoleFilter] = useState<string>("all")
+  const [showInactive, setShowInactive] = useState(false)
 
   const filteredContacts = useMemo(() => {
     return contacts.filter((c) => {
-      // Search filter
+      if (!showInactive && !c.active) return false
       if (search) {
         const q = search.toLowerCase()
         if (
-          !c.company_name.toLowerCase().includes(q) &&
-          !c.mf?.toLowerCase().includes(q) &&
-          !c.unique_id?.toLowerCase().includes(q)
+          !c.display_name.toLowerCase().includes(q) &&
+          !c.legal_name.toLowerCase().includes(q) &&
+          !c.tax_id?.toLowerCase().includes(q) &&
+          !c.phone?.toLowerCase().includes(q)
         ) {
           return false
         }
       }
-      // Type filter
-      if (typeFilter !== "all" && c.party_type !== typeFilter) {
-        return false
-      }
-      // Organization filter
-      // An organization does not trade with itself: with one selected, its own
-      // entry is hidden, while its sister organizations stay listed.
-      if (selectedOrgId !== "all" && c.internal_organization_id === selectedOrgId) {
+      if (roleFilter !== "all" && !c.roles.includes(roleFilter as ContactWithRoles["roles"][number])) {
         return false
       }
       return true
     })
-  }, [contacts, search, typeFilter, selectedOrgId])
+  }, [contacts, search, roleFilter, showInactive])
 
-  const columns: ColumnDef<Contact>[] = [
+  const columns: ColumnDef<ContactWithRoles>[] = [
     {
-      accessorKey: "company_name",
-      header: "Raison sociale",
+      accessorKey: "display_name",
+      header: "Nom",
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
           <button
             onClick={() => router.push(`/dashboard/contacts/${row.original.id}`)}
-            className="underline hover:no-underline"
+            className="underline hover:no-underline text-left"
           >
-            {row.original.company_name}
+            {row.original.display_name}
           </button>
+          {!row.original.active && <Badge variant="outline">Désactivé</Badge>}
         </div>
       ),
     },
     {
-      accessorKey: "mf",
-      header: "MF",
+      accessorKey: "tax_id",
+      header: "Matricule fiscal",
+      cell: ({ row }) => row.original.tax_id || "-",
     },
     {
-      accessorKey: "unique_id",
-      header: "Identifiant unique",
-    },
-    {
-      id: "phone",
-      header: "Téléphone",
-      cell: ({ row }) => (row.original.contact as { phone?: string })?.phone || "-",
-    },
-    {
-      id: "fax",
-      header: "Fax",
-      cell: ({ row }) => (row.original.contact as { fax?: string })?.fax || "-",
-    },
-    {
-      accessorKey: "address",
-      header: "Ville",
-      cell: ({ row }) => (row.original.address as { city?: string })?.city || "-",
-    },
-    {
-      accessorKey: "party_type",
+      accessorKey: "type",
       header: "Type",
+      cell: ({ row }) => label(CONTACT_TYPE_LABELS, row.original.type),
+    },
+    {
+      accessorKey: "phone",
+      header: "Téléphone",
+      cell: ({ row }) => row.original.phone || "-",
+    },
+    {
+      accessorKey: "email",
+      header: "Email",
+      cell: ({ row }) => row.original.email || "-",
+    },
+    {
+      id: "roles",
+      header: "Rôles",
       cell: ({ row }) => (
-        <Badge variant={row.original.party_type === "customer" ? "default" : row.original.party_type === "supplier" ? "secondary" : "outline"}>
-          {partyTypeLabel(row.original.party_type)}
-        </Badge>
+        <div className="flex flex-wrap gap-1">
+          {row.original.roles.map((r) => (
+            <Badge key={r} variant={r === "customer" ? "default" : r === "supplier" ? "secondary" : "outline"}>
+              {CONTACT_ROLE_LABELS[r]}
+            </Badge>
+          ))}
+        </div>
       ),
     },
   ]
@@ -108,29 +102,30 @@ export default function ListContactsPage() {
         <h1 className="text-2xl font-bold">Contacts</h1>
         <Button onClick={() => router.push("/dashboard/contacts/add")}>Ajouter un contact</Button>
       </div>
-      <div className="flex gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <Input
-          placeholder="Rechercher par nom, MF ou identifiant..."
+          placeholder="Rechercher par nom, matricule ou téléphone..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="max-w-sm"
         />
-        <Select value={typeFilter} onValueChange={setTypeFilter}>
-          <SelectTrigger className="w-[180px]">
-            <SelectValue placeholder="Tous les types" />
+        <Select value={roleFilter} onValueChange={setRoleFilter}>
+          <SelectTrigger className="w-[200px]">
+            <SelectValue placeholder="Tous les rôles" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Tous les types</SelectItem>
-            <SelectItem value="customer">Client</SelectItem>
-            <SelectItem value="supplier">Fournisseur</SelectItem>
-            <SelectItem value="both">Les deux</SelectItem>
-            {customTypes.map((t) => (
-              <SelectItem key={t} value={t}>{t}</SelectItem>
+            <SelectItem value="all">Tous les rôles</SelectItem>
+            {CONTACT_ROLES.map((r) => (
+              <SelectItem key={r} value={r}>{CONTACT_ROLE_LABELS[r]}</SelectItem>
             ))}
           </SelectContent>
         </Select>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+          Afficher les contacts désactivés
+        </label>
       </div>
-      <DataTable columns={columns} data={filteredContacts} filterColumn="company_name" filterPlaceholder="Filter contacts..." />
+      <DataTable columns={columns} data={filteredContacts} filterColumn="display_name" filterPlaceholder="Filtrer les contacts..." />
     </div>
   )
 }

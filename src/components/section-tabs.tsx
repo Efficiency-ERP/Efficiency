@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
 import { cn } from "@/lib/utils"
+import { isLegacyRoute } from "@/lib/v1-scope"
 
 export interface SectionTab {
   label: string
@@ -16,10 +17,12 @@ export interface SectionTab {
 export function SectionTabs({ tabs }: { tabs: SectionTab[] }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  // Tabs pointing to screens not yet on V1 are hidden.
+  const visibleTabs = tabs.filter((tab) => !isLegacyRoute(tab.href.split("?")[0]))
 
   return (
     <div className="flex gap-1 border-b mb-4">
-      {tabs.map((tab) => {
+      {visibleTabs.map((tab) => {
         const [tabPath, tabQuery] = tab.href.split("?")
         const pathMatches = pathname === tabPath || pathname.startsWith(tabPath + "/")
         const queryMatches = !tabQuery || new URLSearchParams(tabQuery).get("side") === searchParams.get("side")

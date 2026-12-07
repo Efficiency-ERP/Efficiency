@@ -13,6 +13,7 @@ export const PURCHASING_TABS: SectionTab[] = [
 
 export const ARTICLES_TABS: SectionTab[] = [
   { label: "Articles", href: "/dashboard/articles" },
+  { label: "Tarifs", href: "/dashboard/price-lists" },
   { label: "Stock", href: "/dashboard/stock" },
   { label: "Entrées / Sorties", href: "/dashboard/issues" },
 ]

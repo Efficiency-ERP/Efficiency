@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react"
 import { OrganizationContext, type OrganizationSelection } from "./organization-context"
 import type { Organization } from "@/types/database"
+import { organizationName } from "@/lib/labels"
 
 export function OrganizationProvider({ children, organizations }: { children: React.ReactNode; organizations: Organization[] }) {
   const [selectedOrgId, setSelectedOrgId] = useState<string>("all")
@@ -10,7 +11,7 @@ export function OrganizationProvider({ children, organizations }: { children: Re
   const selectedOrgName = useMemo(() => {
     if (selectedOrgId === "all") return null
     const org = organizations.find((o) => o.id === selectedOrgId)
-    return org ? org.name : null
+    return org ? organizationName(org) : null
   }, [selectedOrgId, organizations])
 
   const value: OrganizationSelection = {

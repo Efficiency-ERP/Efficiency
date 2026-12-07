@@ -1,8 +1,10 @@
 "use client"
 
 import React, { createContext, useContext, useMemo, useState, useEffect } from "react"
-import type { Contact, Organization } from "@/types/database"
-import { getContacts, getOrganizations } from "@/lib/supabase/contacts"
+import type { Organization } from "@/types/database"
+import { getContacts, getOrganizations, type ContactWithRoles } from "@/lib/supabase/contacts"
+
+type Contact = ContactWithRoles
 
 interface ContactsStore {
   contacts: Contact[]
@@ -11,7 +13,7 @@ interface ContactsStore {
   error: string | null
   addContact: (c: Contact) => void
   updateContact: (id: string, patch: Partial<Contact>) => void
-  archiveContact: (id: string) => void
+  setContactActive: (id: string, active: boolean) => void
   addOrganization: (o: Organization) => void
   updateOrganization: (id: string, patch: Partial<Organization>) => void
 }
@@ -48,11 +50,12 @@ export function ContactsProvider({ children }: { children: React.ReactNode }) {
     organizations,
     loading,
     error,
-    addContact: (c: Contact) => setContacts((prev) => [c, ...prev]),
+    addContact: (c: Contact) =>
+      setContacts((prev) => [...prev, c].sort((a, b) => a.display_name.localeCompare(b.display_name))),
     updateContact: (id: string, patch: Partial<Contact>) =>
       setContacts((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c))),
-    archiveContact: (id: string) =>
-      setContacts((prev) => prev.map((c) => (c.id === id ? { ...c, archived: true } : c))),
+    setContactActive: (id: string, active: boolean) =>
+      setContacts((prev) => prev.map((c) => (c.id === id ? { ...c, active } : c))),
     addOrganization: (o: Organization) => setOrganizations((prev) => [o, ...prev]),
     updateOrganization: (id: string, patch: Partial<Organization>) =>
       setOrganizations((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o))),

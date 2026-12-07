@@ -3,7 +3,6 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useUser } from "@/contexts/user-context"
-import { useActionLog } from "@/hooks/use-action-log"
 import { useNavigation } from "@/contexts/navigation-context"
 import { useSidebarPrefs } from "@/contexts/sidebar-prefs-context"
 import { applySidebarOrder } from "@/hooks/use-sidebar-prefs"
@@ -12,14 +11,18 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ROLE_LABELS, organizationName } from "@/lib/labels"
+import type { Language } from "@/types/database"
 import { ChevronUp, ChevronDown } from "lucide-react"
 
 export default function SettingsPage() {
-  const { user, organizations, updateUser, loading } = useUser()
-  const logAction = useActionLog("settings")
+  const { user, organizations, roles, updateUser, loading } = useUser()
   const { navigationItems } = useNavigation()
   const { prefs, loaded: sidebarPrefsLoaded, toggleHidden, move, reset: resetSidebarPrefs } = useSidebarPrefs()
   const [userName, setUserName] = useState(user.name)
+  const [language, setLanguage] = useState<Language>(user.language)
+  const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
 
@@ -32,8 +35,14 @@ export default function SettingsPage() {
 
   const handleSaveProfile = async () => {
     setSaving(true)
-    await updateUser({ name: userName })
-    await logAction(`Updated profile name to "${userName}"`, user.id)
+    setError(null)
+    try {
+      await updateUser({ name: userName, language })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Échec de l'enregistrement")
+      setSaving(false)
+      return
+    }
     setSaving(false)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
@@ -42,15 +51,28 @@ export default function SettingsPage() {
   return (
     <div className="max-w-2xl space-y-6">
       <h1 className="text-2xl font-bold">Paramètres</h1>
+      {error && <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
       {saved && <div className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-700">Enregistré avec succès</div>}
       <Card>
         <CardHeader><CardTitle>Paramètres du profil</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-2"><Label>Nom</Label><Input value={userName} onChange={(e) => setUserName(e.target.value)} /></div>
           <div className="grid gap-2"><Label>Email</Label><Input value={user.email} readOnly disabled /></div>
+          <div className="grid gap-2">
+            <Label>Langue</Label>
+            <Select value={language} onValueChange={(v) => setLanguage(v as Language)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="fr">Français</SelectItem>
+                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="ar">العربية</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">L&apos;application reste en français pour l&apos;instant ; ce choix servira aux traductions.</p>
+          </div>
           <div className="flex gap-2">
             <Button onClick={handleSaveProfile} disabled={saving}>{saving ? "Enregistrement..." : "Enregistrer"}</Button>
-            <Button variant="outline" onClick={() => setUserName(user.name)}>Réinitialiser</Button>
+            <Button variant="outline" onClick={() => { setUserName(user.name); setLanguage(user.language) }}>Réinitialiser</Button>
           </div>
         </CardContent>
       </Card>
@@ -101,12 +123,14 @@ export default function SettingsPage() {
             <ul className="space-y-2">
               {organizations.map((org) => (
                 <li key={org.id} className="flex items-center justify-between gap-2 text-sm">
-                  <span>{org.name}</span>
+                  <span>{organizationName(org)}</span>
                   <div className="flex items-center gap-2">
-                    <Badge variant="secondary">{org.id.slice(0, 8)}...</Badge>
-                    <Button variant="outline" size="sm" asChild>
-                      <Link href={`/dashboard/organizations/${org.id}/edit`}>Modifier</Link>
-                    </Button>
+                    <Badge variant="secondary">{ROLE_LABELS[roles[org.id] ?? "none"]}</Badge>
+                    {roles[org.id] === "admin" && (
+                      <Button variant="outline" size="sm" asChild>
+                        <Link href={`/dashboard/organizations/${org.id}/edit`}>Modifier</Link>
+                      </Button>
+                    )}
                   </div>
                 </li>
               ))}

@@ -1,55 +1,51 @@
 "use client"
 
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useMemo, useState } from "react"
 import { LogsContext, type LogsContextType, type LogEntry } from "./logs-context"
-import { getLogs, createLog } from "@/lib/supabase/logs"
+import { getLogs, getUserNames } from "@/lib/supabase/logs"
 import { useOrganizationSelection } from "@/contexts/organization-context"
+import type { Json } from "@/types/database"
+
+// The name shown for a changed record: the first name-like field of the row.
+function rowLabel(row: Json | null): string {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return ""
+  for (const key of ["display_name", "trade_name", "legal_name", "name", "full_name", "code", "role", "barcode"]) {
+    const v = row[key]
+    if (typeof v === "string" && v) return v
+  }
+  return ""
+}
 
 export function LogsProvider({ children }: { children: React.ReactNode }) {
   const [logs, setLogs] = useState<LogEntry[]>([])
+  const [loading, setLoading] = useState(false)
   const { selectedOrgId } = useOrganizationSelection()
 
-  useEffect(() => {
-    async function load() {
-      try {
-        const orgId = selectedOrgId !== "all" ? selectedOrgId : undefined
-        const data = await getLogs(orgId)
-        setLogs(data.map((l) => ({
-          id: l.id,
-          timestamp: l.created_at,
-          userId: l.user_id || "",
-          userName: l.user_name || "System",
-          module: l.module as LogEntry["module"],
-          message: l.message,
-          targetId: l.target_id || undefined,
-        })))
-      } catch {
-        // Logs may fail on first run before RLS is fully set up
-      }
-    }
-    load()
-  }, [selectedOrgId])
-
-  const addLog = useCallback(async (entry: LogEntry) => {
-    setLogs((prev) => [entry, ...prev])
+  // Loaded when the log screen opens, so it always shows the latest changes.
+  const refresh = useCallback(async () => {
+    setLoading(true)
     try {
-      await createLog({
-        user_id: entry.userId || null,
-        user_name: entry.userName,
-        module: entry.module,
-        message: entry.message,
-        target_id: entry.targetId || null,
-        organization_id: entry.organizationId !== undefined ? entry.organizationId : (selectedOrgId !== "all" ? selectedOrgId : null),
-      })
-    } catch {
-      // Silent fail for logs
+      const orgId = selectedOrgId !== "all" ? selectedOrgId : undefined
+      const [data, names] = await Promise.all([getLogs(orgId), getUserNames()])
+      setLogs(data.map((l) => ({
+        id: l.id,
+        timestamp: l.at,
+        userId: l.user_id || "",
+        userName: (l.user_id && names.get(l.user_id)) || "Système",
+        entity: l.entity,
+        entityId: l.entity_id,
+        action: l.action as LogEntry["action"],
+        label: rowLabel(l.after) || rowLabel(l.before),
+        organizationId: l.organization_id,
+      })))
+    } catch (err) {
+      console.error("Failed to load logs:", err)
+    } finally {
+      setLoading(false)
     }
   }, [selectedOrgId])
 
-  const value = useMemo<LogsContextType>(() => ({
-    logs,
-    addLog,
-  }), [logs, addLog])
+  const value = useMemo<LogsContextType>(() => ({ logs, loading, refresh }), [logs, loading, refresh])
 
   return <LogsContext.Provider value={value}>{children}</LogsContext.Provider>
 }

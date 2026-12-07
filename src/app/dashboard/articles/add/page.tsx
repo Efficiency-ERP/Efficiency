@@ -1,167 +1,103 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
-import { createArticle } from "@/lib/supabase/articles"
-import { adjustArticleStock } from "@/lib/supabase/stock"
+import { createArticle, getPriceLists, savePriceListItem } from "@/lib/supabase/articles"
 import { useArticlesStore } from "@/contexts/articles-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
-import { useActionLog } from "@/hooks/use-action-log"
+import { useUser } from "@/contexts/user-context"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { TaxChargesEditor, defaultTaxCharges } from "@/components/tax-charges-editor"
-import type { Json, TaxCharge } from "@/types/database"
+import {
+  ArticleFormFields, emptyArticleForm, formToArticle, validateArticleForm,
+} from "@/components/article-form"
+import { errorMessage } from "@/lib/errors"
+import { organizationName } from "@/lib/labels"
+import type { PriceList } from "@/types/database"
 
 export default function AddArticlePage() {
   const router = useRouter()
-  const { selectedOrgId, selectedOrgName } = useOrganizationSelection()
-  const { addArticle } = useArticlesStore()
-  const logAction = useActionLog("articles")
+  const { selectedOrgId } = useOrganizationSelection()
+  const { organizations } = useUser()
+  const { addArticle, units, taxes, loading: storeLoading } = useArticlesStore()
   const [loading, setLoading] = useState(false)
-  const [form, setForm] = useState({
-    type: "product" as "product" | "service",
-    code: "",
-    designation: "",
-    unit: "",
-    unit_price_puht: 0,
-    transfer_price: 0,
-    stock_onHand: 0,
-    stock_minStock: 0,
-    consignment_enabled: false,
-  })
-  const [taxCharges, setTaxCharges] = useState<TaxCharge[]>(defaultTaxCharges())
-  const [packaging, setPackaging] = useState<Array<{ type: string; unitsPerArticle: number; depositValue: number }>>([])
+  const [error, setError] = useState<string | null>(null)
+  const [priceLists, setPriceLists] = useState<PriceList[]>([])
+  const [price, setPrice] = useState("")
 
-  const addPackaging = () => setPackaging([...packaging, { type: "BOUTEILLE", unitsPerArticle: 12, depositValue: 1.5 }])
-  const removePackaging = (i: number) => setPackaging(packaging.filter((_, idx) => idx !== i))
+  // Defaults: piece, VAT 19 % on both flows, shared across the group.
+  const defaults = useMemo(() => {
+    const vat19 = taxes.find((t) => t.code === "TN-TVA-19")
+    return emptyArticleForm({
+      unitId: units.find((u) => u.code === "C62")?.id,
+      taxes: vat19 ? [{ tax_id: vat19.id, flow: "sales" }, { tax_id: vat19.id, flow: "purchases" }] : [],
+    })
+  }, [units, taxes])
+  const [form, setForm] = useState(defaults)
+  useEffect(() => { setForm(defaults) }, [defaults])
+
+  useEffect(() => {
+    getPriceLists().then(setPriceLists).catch((err) => console.error(err))
+  }, [])
+
+  const company = organizations.find((o) => o.id === selectedOrgId)
+  const tenantId = company?.tenant_id ?? organizations[0]?.tenant_id
+  const defaultList = priceLists.find((p) => p.organization_id === selectedOrgId && p.is_default)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!form.code || !form.designation) { alert("Code et désignation requis"); return }
-    if (form.type === "product" && !form.unit) { alert("Unité requise pour les produits"); return }
-    if (form.consignment_enabled && packaging.length === 0) { alert("Au moins une ligne d'emballage est requise"); return }
-    if (!selectedOrgId || selectedOrgId === "all") { alert("Veuillez sélectionner une organisation"); return }
+    const problem = validateArticleForm(form)
+    if (problem) { setError(problem); return }
+    if (!tenantId) { setError("Aucune société disponible"); return }
 
     setLoading(true)
+    setError(null)
     try {
-      const validPackaging = packaging.filter((p) => ["BOUTEILLE", "PALETTE", "CASIER"].includes(p.type.toUpperCase()))
-      let created = await createArticle({
-        type: form.type,
-        code: form.code,
-        designation: form.designation,
-        organization_id: selectedOrgId,
-        unit: form.unit || null,
-        unit_price_puht: form.unit_price_puht,
-        transfer_price: form.transfer_price,
-        tax_charges: taxCharges as unknown as Json,
-        // Created empty; the opening quantity is then booked as an adjustment
-        // so the movements ledger explains the balance from day one.
-        stock: { onHand: 0, minStock: form.stock_minStock },
-        consignment: { enabled: form.consignment_enabled, packaging: validPackaging } as unknown as Json,
-        active: true,
-      })
-      if (form.type === "product" && form.stock_onHand !== 0) {
-        created = await adjustArticleStock(created.id, form.stock_onHand, form.stock_minStock)
+      const created = await createArticle({ ...formToArticle(form), tenant_id: tenantId }, form.taxes)
+      if (defaultList && price.trim() !== "") {
+        await savePriceListItem({
+          price_list_id: defaultList.id,
+          article_id: created.id,
+          price: Number(price.replace(",", ".")),
+        })
       }
       addArticle(created)
-      await logAction(`Created article ${created.code} — ${created.designation}`, created.id, created.organization_id)
-      router.push("/dashboard/articles")
+      router.push(`/dashboard/articles/${created.id}`)
     } catch (err) {
       console.error(err)
-      alert("Échec de la création de l'article")
+      setError(errorMessage(err, "Échec de la création de l'article"))
     } finally {
       setLoading(false)
     }
   }
 
+  if (storeLoading) return <div className="text-muted-foreground">Chargement...</div>
+
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-3xl space-y-6">
       <h1 className="text-2xl font-bold">Ajouter un article</h1>
-      <div className="text-sm text-muted-foreground">Organisation : {selectedOrgName || "Sélectionnez d'abord une organisation"}</div>
       <form onSubmit={handleSubmit} className="space-y-6">
+        <ArticleFormFields form={form} setForm={setForm} tenantId={tenantId} />
         <Card>
-          <CardHeader><CardTitle>Informations générales</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-2">
-              <Label>Type *</Label>
-              <Select value={form.type} onValueChange={(v) => setForm({ ...form, type: v as typeof form.type })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="product">Produit</SelectItem>
-                  <SelectItem value="service">Service</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="grid gap-2"><Label>Code *</Label><Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} required /></div>
-              <div className="grid gap-2"><Label>Désignation *</Label><Input value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} required /></div>
-            </div>
-            {form.type === "product" && (
-              <div className="grid gap-2"><Label>Unité *</Label><Input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} required /></div>
+          <CardHeader><CardTitle>Prix de vente</CardTitle></CardHeader>
+          <CardContent>
+            {defaultList ? (
+              <div className="grid w-[260px] gap-2">
+                <Label>Prix HT — {defaultList.name} ({organizationName(company)})</Label>
+                <Input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0,000" />
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {selectedOrgId === "all"
+                  ? "Les prix sont fixés par société, dans ses tarifs. Choisissez une société dans le sélecteur pour saisir un prix ici, ou ajoutez-le ensuite depuis la fiche de l'article."
+                  : "Cette société n'a pas de tarif par défaut : le prix pourra être ajouté depuis Articles › Tarifs."}
+              </p>
             )}
           </CardContent>
         </Card>
-
-        <Card>
-          <CardHeader><CardTitle>Tarification</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="grid gap-2"><Label>PUHT</Label><Input type="number" step="0.01" value={form.unit_price_puht} onChange={(e) => setForm({ ...form, unit_price_puht: Number(e.target.value) })} /></div>
-              <div className="grid gap-2"><Label>Prix de transfert</Label><Input type="number" step="0.01" value={form.transfer_price} onChange={(e) => setForm({ ...form, transfer_price: Number(e.target.value) })} /></div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader><CardTitle>Taxes</CardTitle></CardHeader>
-          <CardContent>
-            <TaxChargesEditor charges={taxCharges} onChange={setTaxCharges} />
-          </CardContent>
-        </Card>
-
-        {form.type === "product" && (
-          <Card>
-            <CardHeader><CardTitle>Stock</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="grid gap-2"><Label>En stock</Label><Input type="number" value={form.stock_onHand} onChange={(e) => setForm({ ...form, stock_onHand: Number(e.target.value) })} /></div>
-                <div className="grid gap-2"><Label>Stock min</Label><Input type="number" value={form.stock_minStock} onChange={(e) => setForm({ ...form, stock_minStock: Number(e.target.value) })} /></div>
-              </div>
-              {form.stock_onHand < form.stock_minStock && form.stock_minStock > 0 && (
-                <div className="text-sm text-yellow-600 bg-yellow-50 p-2 rounded">Alerte stock bas : la quantité en stock est inférieure au minimum</div>
-              )}
-              <p className="text-xs text-muted-foreground">
-                Les factures et les bons de sortie font varier le stock automatiquement. Toute modification
-                saisie ici est enregistrée comme un ajustement dans les mouvements de stock.
-              </p>
-              <div className="flex items-center gap-2">
-                <input type="checkbox" id="consignment" checked={form.consignment_enabled} onChange={(e) => setForm({ ...form, consignment_enabled: e.target.checked })} />
-                <Label htmlFor="consignment">Activer la consignation</Label>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {form.type === "product" && form.consignment_enabled && (
-          <Card>
-            <CardHeader><CardTitle>Emballage</CardTitle></CardHeader>
-            <CardContent className="space-y-4">
-              {packaging.map((pkg, i) => (
-                <div key={i} className="flex gap-4 items-end">
-                  <div className="grid gap-2"><Label>Type</Label><Input value={pkg.type} onChange={(e) => { const p = [...packaging]; p[i].type = e.target.value; setPackaging(p) }} placeholder="BOUTEILLE/PALETTE/CASIER" /></div>
-                  <div className="grid gap-2"><Label>Unités/Art</Label><Input type="number" value={pkg.unitsPerArticle} onChange={(e) => { const p = [...packaging]; p[i].unitsPerArticle = Number(e.target.value); setPackaging(p) }} /></div>
-                  <div className="grid gap-2"><Label>Consigne</Label><Input type="number" step="0.01" value={pkg.depositValue} onChange={(e) => { const p = [...packaging]; p[i].depositValue = Number(e.target.value); setPackaging(p) }} /></div>
-                  <Button type="button" variant="destructive" size="sm" onClick={() => removePackaging(i)}>Supprimer</Button>
-                </div>
-              ))}
-              <Button type="button" variant="outline" onClick={addPackaging}>Ajouter un emballage</Button>
-            </CardContent>
-          </Card>
-        )}
-
+        {error && <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
         <div className="flex gap-4">
           <Button type="submit" disabled={loading}>{loading ? "Enregistrement..." : "Enregistrer l'article"}</Button>
           <Button type="button" variant="outline" onClick={() => router.back()}>Annuler</Button>
