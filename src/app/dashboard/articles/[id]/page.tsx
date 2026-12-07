@@ -65,7 +65,6 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
           <CardContent className="space-y-2 text-sm">
             <div><span className="text-muted-foreground">Unité :</span> {unit ? frLabel(unit.labels, unit.code) : "-"}</div>
             <div><span className="text-muted-foreground">Famille :</span> {family?.name ?? "-"}</div>
-            {article.markup_percent !== null && <div><span className="text-muted-foreground">Marge :</span> {article.markup_percent} %</div>}
             {article.nature === "returnable" && (
               <>
                 <div><span className="text-muted-foreground">Propriété :</span> {article.ownership === "supplier" ? "Au fournisseur" : "À nous"}</div>

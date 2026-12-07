@@ -6,7 +6,6 @@ import { createArticle, getPriceLists, savePriceListItem } from "@/lib/supabase/
 import { useArticlesStore } from "@/contexts/articles-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -16,6 +15,8 @@ import {
 import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
 import type { PriceList } from "@/types/database"
+import { PriceInput, emptyPrice } from "@/components/price-input"
+import { toHt, ttcFactor } from "@/lib/pricing"
 
 export default function AddArticlePage() {
   const router = useRouter()
@@ -25,7 +26,7 @@ export default function AddArticlePage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [priceLists, setPriceLists] = useState<PriceList[]>([])
-  const [price, setPrice] = useState("")
+  const [price, setPrice] = useState(emptyPrice())
 
   // Defaults: piece, VAT 19 % on both flows, shared across the group.
   const defaults = useMemo(() => {
@@ -56,12 +57,9 @@ export default function AddArticlePage() {
     setError(null)
     try {
       const created = await createArticle({ ...formToArticle(form), tenant_id: tenantId }, form.taxes)
-      if (defaultList && price.trim() !== "") {
-        await savePriceListItem({
-          price_list_id: defaultList.id,
-          article_id: created.id,
-          price: Number(price.replace(",", ".")),
-        })
+      const ht = toHt(price.text, price.includesTax, ttcFactor(form.taxes, taxes))
+      if (defaultList && ht !== null) {
+        await savePriceListItem({ price_list_id: defaultList.id, article_id: created.id, price: ht })
       }
       addArticle(created)
       router.push(`/dashboard/articles/${created.id}`)
@@ -84,9 +82,9 @@ export default function AddArticlePage() {
           <CardHeader><CardTitle>Prix de vente</CardTitle></CardHeader>
           <CardContent>
             {defaultList ? (
-              <div className="grid w-[260px] gap-2">
-                <Label>Prix HT — {defaultList.name} ({organizationName(company)})</Label>
-                <Input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0,000" />
+              <div className="grid gap-2">
+                <Label>Prix — {defaultList.name} ({organizationName(company)})</Label>
+                <PriceInput value={price} onChange={setPrice} factor={ttcFactor(form.taxes, taxes)} />
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">

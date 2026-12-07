@@ -10,6 +10,9 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useUser } from "@/contexts/user-context"
 import { useOrganizationSelection } from "@/contexts/organization-context"
+import { useArticlesStore } from "@/contexts/articles-store"
+import { PriceInput, emptyPrice } from "@/components/price-input"
+import { toHt, toTtc, ttcFactor } from "@/lib/pricing"
 import {
   getPriceListItems, getPriceLists, savePriceListItem, type ArticleWithTaxes,
 } from "@/lib/supabase/articles"
@@ -34,9 +37,12 @@ export function currentItems(items: PriceListItem[]): PriceListItem[] {
 export function ArticlePricesCard({ article }: { article: ArticleWithTaxes }) {
   const { organizations, roles } = useUser()
   const { selectedOrgId } = useOrganizationSelection()
+  const { taxes } = useArticlesStore()
+  const factor = ttcFactor(article.taxes, taxes)
+  const [price, setPrice] = useState(emptyPrice())
   const [lists, setLists] = useState<PriceList[]>([])
   const [items, setItems] = useState<PriceListItem[]>([])
-  const [form, setForm] = useState({ list: "", price: "", min: "1", from: today() })
+  const [form, setForm] = useState({ list: "", min: "1", from: today() })
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -54,9 +60,9 @@ export function ArticlePricesCard({ article }: { article: ArticleWithTaxes }) {
   const editableLists = visibleLists.filter((l) => roles[l.organization_id] === "admin" || roles[l.organization_id] === "member")
 
   const add = async () => {
-    const price = Number(form.price.replace(",", "."))
+    const ht = toHt(price.text, price.includesTax, factor)
     const min = Number(form.min.replace(",", "."))
-    if (!form.list || !(price >= 0) || form.price.trim() === "" || !(min > 0)) {
+    if (!form.list || ht === null || ht < 0 || !(min > 0)) {
       setError("Choisissez un tarif et saisissez un prix")
       return
     }
@@ -64,10 +70,10 @@ export function ArticlePricesCard({ article }: { article: ArticleWithTaxes }) {
     setError(null)
     try {
       const saved = await savePriceListItem({
-        price_list_id: form.list, article_id: article.id, price, min_quantity: min, valid_from: form.from,
+        price_list_id: form.list, article_id: article.id, price: ht, min_quantity: min, valid_from: form.from,
       })
       setItems((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)])
-      setForm({ ...form, price: "" })
+      setPrice({ ...price, text: "" })
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -100,7 +106,7 @@ export function ArticlePricesCard({ article }: { article: ArticleWithTaxes }) {
                     <span className="text-muted-foreground">:</span>
                     {current.map((i) => (
                       <span key={i.id}>
-                        {formatAmount(i.price)} DT{i.min_quantity > 1 ? ` dès ${i.min_quantity}` : ""}
+                        {formatAmount(i.price)} HT · {formatAmount(toTtc(i.price, factor))} TTC{i.min_quantity > 1 ? ` dès ${i.min_quantity}` : ""}
                         <span className="text-muted-foreground"> (depuis le {new Date(i.valid_from).toLocaleDateString("fr-TN")})</span>
                       </span>
                     ))}
@@ -112,7 +118,7 @@ export function ArticlePricesCard({ article }: { article: ArticleWithTaxes }) {
           )
         })}
         {editableLists.length > 0 && (
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-start gap-2">
             <Select value={form.list} onValueChange={(v) => setForm({ ...form, list: v })}>
               <SelectTrigger className="w-[260px]"><SelectValue placeholder="Tarif" /></SelectTrigger>
               <SelectContent>
@@ -123,7 +129,7 @@ export function ArticlePricesCard({ article }: { article: ArticleWithTaxes }) {
                 ))}
               </SelectContent>
             </Select>
-            <Input className="w-[120px]" inputMode="decimal" placeholder="Prix HT" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+            <PriceInput value={price} onChange={setPrice} factor={factor} />
             <Input className="w-[90px]" inputMode="decimal" title="À partir de la quantité" value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} />
             <Input className="w-[150px]" type="date" title="Valable à partir du" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
             <Button size="sm" onClick={add} disabled={saving}>Nouveau prix</Button>

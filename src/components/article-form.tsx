@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils"
 import { useArticlesStore } from "@/contexts/articles-store"
 import { useUser } from "@/contexts/user-context"
-import { createFamily, type ArticleTaxRef, type ArticleWithTaxes } from "@/lib/supabase/articles"
+import { createFamily, createUnit, type ArticleTaxRef, type ArticleWithTaxes } from "@/lib/supabase/articles"
 import { ARTICLE_NATURE_LABELS, frLabel, organizationName } from "@/lib/labels"
 import { errorMessage } from "@/lib/errors"
 import type { ArticleNature, Insert, Tax, TaxFlow } from "@/types/database"
@@ -95,11 +95,13 @@ export function ArticleFormFields({ form, setForm, tenantId }: {
   setForm: (f: ArticleFormState) => void
   tenantId: string | undefined
 }) {
-  const { units, taxes, families, addFamily } = useArticlesStore()
+  const { units, taxes, families, addFamily, addUnit } = useArticlesStore()
   const { organizations } = useUser()
   const set = <K extends keyof ArticleFormState>(key: K, value: ArticleFormState[K]) => setForm({ ...form, [key]: value })
   const [newFamily, setNewFamily] = useState<string | null>(null)
   const [familyError, setFamilyError] = useState<string | null>(null)
+  const [newUnit, setNewUnit] = useState<string | null>(null)
+  const [unitError, setUnitError] = useState<string | null>(null)
 
   const toggleTax = (tax_id: string, flow: TaxFlow) => {
     const has = form.taxes.some((t) => t.tax_id === tax_id && t.flow === flow)
@@ -108,12 +110,31 @@ export function ArticleFormFields({ form, setForm, tenantId }: {
       : [...form.taxes, { tax_id, flow }])
   }
 
+  // Codes are derived from the name: "Caisse 12" -> "CAISSE-12".
+  const toCode = (name: string) =>
+    name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 20)
+
+  // A group's own unit, next to the standard ones (pièce, kg, litre...).
+  const saveUnit = async () => {
+    if (!newUnit?.trim() || !tenantId) return
+    setUnitError(null)
+    try {
+      const name = newUnit.trim()
+      const u = await createUnit({ tenant_id: tenantId, code: toCode(name), labels: { fr: name } })
+      addUnit(u)
+      setForm({ ...form, base_unit_id: u.id })
+      setNewUnit(null)
+    } catch (err) {
+      setUnitError(errorMessage(err))
+    }
+  }
+
   const saveFamily = async () => {
     if (!newFamily?.trim() || !tenantId) return
     setFamilyError(null)
     try {
       const name = newFamily.trim()
-      const code = name.toUpperCase().normalize("NFD").replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 20)
+      const code = toCode(name)
       const f = await createFamily({ tenant_id: tenantId, code, name })
       addFamily(f)
       setForm({ ...form, family_id: f.id })
@@ -152,12 +173,22 @@ export function ArticleFormFields({ form, setForm, tenantId }: {
             </div>
             <div className="grid gap-2">
               <Label>Unité de base *</Label>
-              <Select value={form.base_unit_id} onValueChange={(v) => set("base_unit_id", v)}>
-                <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
-                <SelectContent>
-                  {units.map((u) => <SelectItem key={u.id} value={u.id}>{frLabel(u.labels, u.code)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              {newUnit === null ? (
+                <Select value={form.base_unit_id} onValueChange={(v) => (v === "__new__" ? setNewUnit("") : set("base_unit_id", v))}>
+                  <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
+                  <SelectContent>
+                    {units.map((u) => <SelectItem key={u.id} value={u.id}>{frLabel(u.labels, u.code)}</SelectItem>)}
+                    <SelectItem value="__new__">+ Nouvelle unité...</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <div className="flex gap-1">
+                  <Input autoFocus value={newUnit} placeholder="ex. Caisse, Bouteille" onChange={(e) => setNewUnit(e.target.value)} />
+                  <Button type="button" size="sm" onClick={saveUnit}>OK</Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setNewUnit(null)}>✕</Button>
+                </div>
+              )}
+              {unitError && <p className="text-xs text-destructive">{unitError}</p>}
             </div>
             <div className="grid gap-2">
               <Label>Famille</Label>
@@ -242,7 +273,7 @@ export function ArticleFormFields({ form, setForm, tenantId }: {
       )}
 
       <Card>
-        <CardHeader><CardTitle>Taxes et marge</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Taxes</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           {(["sales", "purchases"] as TaxFlow[]).map((flow) => (
             <div key={flow} className="grid gap-2">
@@ -268,10 +299,6 @@ export function ArticleFormFields({ form, setForm, tenantId }: {
               </div>
             </div>
           ))}
-          <div className="grid w-[200px] gap-2">
-            <Label>Marge (%)</Label>
-            <Input inputMode="decimal" value={form.markup_percent} onChange={(e) => set("markup_percent", e.target.value)} />
-          </div>
         </CardContent>
       </Card>
     </>

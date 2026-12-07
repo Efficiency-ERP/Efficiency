@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { currentItems } from "@/components/article-prices-card"
+import { PriceInput, emptyPrice } from "@/components/price-input"
+import { toHt, toTtc, ttcFactor } from "@/lib/pricing"
 import {
   deletePriceList, deletePriceListItem, getPriceList, getPriceListItems, savePriceList, savePriceListItem,
 } from "@/lib/supabase/articles"
@@ -25,13 +27,14 @@ export default function PriceListPage({ params }: { params: Promise<{ id: string
   const { id } = use(params)
   const router = useRouter()
   const { organizations, roles } = useUser()
-  const { articles } = useArticlesStore()
+  const { articles, taxes } = useArticlesStore()
   const [list, setList] = useState<PriceList | null>(null)
   const [items, setItems] = useState<PriceListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [name, setName] = useState("")
-  const [form, setForm] = useState({ article: "", price: "", min: "1", from: today() })
+  const [form, setForm] = useState({ article: "", min: "1", from: today() })
+  const [price, setPrice] = useState(emptyPrice())
   const [search, setSearch] = useState("")
   const [showHistory, setShowHistory] = useState(false)
 
@@ -82,13 +85,19 @@ export default function PriceListPage({ params }: { params: Promise<{ id: string
     setList(saved)
   })
 
-  const addPrice = (articleId: string, price: string, min: string, from: string) => run(async () => {
-    const p = Number(price.replace(",", "."))
-    const m = Number(min.replace(",", "."))
-    if (!articleId || price.trim() === "" || !(p >= 0) || !(m > 0)) { setError("Choisissez un article et saisissez un prix"); return }
-    const saved = await savePriceListItem({ price_list_id: list.id, article_id: articleId, price: p, min_quantity: m, valid_from: from })
+  const factorOf = (articleId: string) => {
+    const a = articles.find((x) => x.id === articleId)
+    return a ? ttcFactor(a.taxes, taxes) : 1
+  }
+
+  const addPrice = () => run(async () => {
+    const ht = toHt(price.text, price.includesTax, factorOf(form.article))
+    const m = Number(form.min.replace(",", "."))
+    if (!form.article || ht === null || ht < 0 || !(m > 0)) { setError("Choisissez un article et saisissez un prix"); return }
+    const saved = await savePriceListItem({ price_list_id: list.id, article_id: form.article, price: ht, min_quantity: m, valid_from: form.from })
     setItems((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)])
-    setForm({ ...form, article: "", price: "" })
+    setForm({ ...form, article: "" })
+    setPrice({ ...price, text: "" })
   })
 
   return (
@@ -132,17 +141,17 @@ export default function PriceListPage({ params }: { params: Promise<{ id: string
       )}
 
       {canEdit && (
-        <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-wrap items-start gap-2">
           <Select value={form.article} onValueChange={(v) => setForm({ ...form, article: v })}>
             <SelectTrigger className="w-[300px]"><SelectValue placeholder="Article" /></SelectTrigger>
             <SelectContent>
               {available.map((a) => <SelectItem key={a.id} value={a.id}>{a.code} — {a.name}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Input className="w-[120px]" inputMode="decimal" placeholder="Prix HT" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+          <PriceInput value={price} onChange={setPrice} factor={factorOf(form.article)} />
           <Input className="w-[90px]" inputMode="decimal" title="À partir de la quantité" value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} />
           <Input className="w-[150px]" type="date" title="Valable à partir du" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
-          <Button size="sm" onClick={() => addPrice(form.article, form.price, form.min, form.from)}>Nouveau prix</Button>
+          <Button size="sm" onClick={addPrice}>Nouveau prix</Button>
         </div>
       )}
 
@@ -160,7 +169,7 @@ export default function PriceListPage({ params }: { params: Promise<{ id: string
             <TableRow>
               <TableHead>Code</TableHead>
               <TableHead>Article</TableHead>
-              <TableHead>Prix HT en vigueur</TableHead>
+              <TableHead>Prix en vigueur</TableHead>
               {showHistory && <TableHead>Tous les prix</TableHead>}
             </TableRow>
           </TableHeader>
@@ -173,7 +182,11 @@ export default function PriceListPage({ params }: { params: Promise<{ id: string
                   {current.length === 0
                     ? <span className="text-amber-700">Sans prix</span>
                     : current.map((i) => (
-                      <div key={i.id}>{formatAmount(i.price)} {list.currency}{i.min_quantity > 1 ? ` dès ${i.min_quantity}` : ""}</div>
+                      <div key={i.id}>
+                        {formatAmount(i.price)} HT
+                        <span className="text-muted-foreground"> · {formatAmount(toTtc(i.price, factorOf(article.id)))} TTC</span>
+                        {i.min_quantity > 1 ? ` dès ${i.min_quantity}` : ""}
+                      </div>
                     ))}
                 </TableCell>
                 {showHistory && (

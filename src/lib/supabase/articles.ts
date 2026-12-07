@@ -92,6 +92,13 @@ export async function getUnits(): Promise<Unit[]> {
   return data || []
 }
 
+export async function createUnit(unit: Insert<"units">): Promise<Unit> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("units").insert(unit).select().single()
+  if (error) throw error
+  return data
+}
+
 export async function getTaxes(): Promise<Tax[]> {
   const supabase = createClient()
   const { data, error } = await supabase.from("taxes").select("*").order("sequence").order("code")

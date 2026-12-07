@@ -20,6 +20,7 @@ interface ArticlesStore {
   updateArticle: (id: string, patch: Partial<Article>) => void
   setActive: (id: string, active: boolean) => void
   addFamily: (f: ArticleFamily) => void
+  addUnit: (u: Unit) => void
 }
 
 const ArticlesContext = createContext<ArticlesStore | undefined>(undefined)
@@ -63,6 +64,8 @@ export function ArticlesProvider({ children }: { children: React.ReactNode }) {
       setArticles((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x))),
     setActive: (id: string, active: boolean) =>
       setArticles((prev) => prev.map((x) => (x.id === id ? { ...x, active } : x))),
+    addUnit: (u: Unit) =>
+      setUnits((prev) => [...prev, u].sort((x, y) => x.code.localeCompare(y.code))),
     addFamily: (f: ArticleFamily) =>
       setFamilies((prev) => [...prev, f].sort((x, y) => x.name.localeCompare(y.name))),
   }), [articles, units, taxes, families, loading, error])
