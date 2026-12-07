@@ -29,7 +29,6 @@ export type ArticleFormState = {
   ownership: string             // returnable only: own / supplier
   deposit_amount: string        // returnable only
   recipe_mode: string           // finished product only
-  markup_percent: string
   expense_account_number: string  // expense item only
 }
 
@@ -37,7 +36,7 @@ export function emptyArticleForm(opts: { unitId?: string; scope?: string; taxes?
   return {
     code: "", name: "", nature: "merchandise", family_id: NONE,
     base_unit_id: opts.unitId ?? "", scope: opts.scope ?? SHARED, taxes: opts.taxes ?? [],
-    ownership: "own", deposit_amount: "", recipe_mode: "none", markup_percent: "", expense_account_number: "",
+    ownership: "own", deposit_amount: "", recipe_mode: "none", expense_account_number: "",
   }
 }
 
@@ -53,7 +52,6 @@ export function articleToForm(a: ArticleWithTaxes): ArticleFormState {
     ownership: a.ownership ?? "own",
     deposit_amount: a.deposit_amount?.toString() ?? "",
     recipe_mode: a.recipe_mode,
-    markup_percent: a.markup_percent?.toString() ?? "",
     expense_account_number: a.expense_account_number ?? "",
   }
 }
@@ -73,7 +71,6 @@ export function formToArticle(f: ArticleFormState): Omit<Insert<"articles">, "te
     ownership: f.nature === "returnable" ? f.ownership : null,
     deposit_amount: f.nature === "returnable" ? num(f.deposit_amount) : null,
     recipe_mode: f.nature === "finished_product" ? f.recipe_mode : "none",
-    markup_percent: num(f.markup_percent),
     expense_account_number: f.nature === "expense_item" && f.expense_account_number.trim() ? f.expense_account_number.trim() : null,
   }
 }

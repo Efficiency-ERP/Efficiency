@@ -116,23 +116,23 @@ insert into public.article_families (id, tenant_id, parent_id, code, name) value
   ('d0000000-0000-4000-8000-000000000405','d0000000-0000-4000-8000-000000000001', null, 'EMB', 'Emballages consignés');
 
 -- organization_id empty = shared; filled = that company only.
-insert into public.articles (id, tenant_id, organization_id, code, name, nature, family_id, base_unit_id, ownership, deposit_amount, recipe_mode, markup_percent)
+insert into public.articles (id, tenant_id, organization_id, code, name, nature, family_id, base_unit_id, ownership, deposit_amount, recipe_mode)
 select v.id::uuid, 'd0000000-0000-4000-8000-000000000001', v.org::uuid, v.code, v.name, v.nature, v.fam::uuid,
-       (select id from public.units where tenant_id is null and code = v.unit), v.own, v.dep, v.recipe, v.markup
+       (select id from public.units where tenant_id is null and code = v.unit), v.own, v.dep, v.recipe
 from (values
-  ('d0000000-0000-4000-8000-000000000501', null, 'EAU-1L',   'Eau minérale 1 L',          'merchandise',      'd0000000-0000-4000-8000-000000000401','C62', null::text, null::numeric, 'none', 60::numeric),
-  ('d0000000-0000-4000-8000-000000000502', null, 'SODA-33',  'Soda 33 cl (verre)',        'merchandise',      'd0000000-0000-4000-8000-000000000401','C62', null, null, 'none', 80),
-  ('d0000000-0000-4000-8000-000000000503', null, 'CASIER-24','Casier 24 bouteilles',      'returnable',       'd0000000-0000-4000-8000-000000000405','C62', 'supplier', 5.000, 'none', null),
-  ('d0000000-0000-4000-8000-000000000504', null, 'CAFE-GR',  'Café en grains',            'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null, 'none', null),
-  ('d0000000-0000-4000-8000-000000000505', null, 'LAIT',     'Lait demi-écrémé',          'raw_material',     'd0000000-0000-4000-8000-000000000404','LTR', null, null, 'none', null),
-  ('d0000000-0000-4000-8000-000000000506', null, 'FARINE',   'Farine de blé',             'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null, 'none', null),
-  ('d0000000-0000-4000-8000-000000000507', null, 'SUCRE',    'Sucre',                     'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null, 'none', null),
-  ('d0000000-0000-4000-8000-000000000508', null, 'CROISSANT','Croissant au beurre',       'finished_product', 'd0000000-0000-4000-8000-000000000403','C62', null, null, 'to_stock', 150),
-  ('d0000000-0000-4000-8000-000000000509','d0000000-0000-4000-8000-0000000000c1','EXPRESSO','Expresso',     'finished_product', 'd0000000-0000-4000-8000-000000000402','C62', null, null, 'on_sale', 300),
-  ('d0000000-0000-4000-8000-000000000510','d0000000-0000-4000-8000-0000000000c1','CAPPU',   'Cappuccino',   'finished_product', 'd0000000-0000-4000-8000-000000000402','C62', null, null, 'on_sale', 300),
-  ('d0000000-0000-4000-8000-000000000511','d0000000-0000-4000-8000-0000000000c2','GATEAU-CH','Gâteau au chocolat (8 parts)','finished_product','d0000000-0000-4000-8000-000000000403','C62', null, null, 'to_stock', 120),
-  ('d0000000-0000-4000-8000-000000000512','d0000000-0000-4000-8000-0000000000c2','TRAITEUR','Prestation traiteur (heure)','service', null,'HUR', null, null, 'none', null)
-) as v(id, org, code, name, nature, fam, unit, own, dep, recipe, markup);
+  ('d0000000-0000-4000-8000-000000000501', null, 'EAU-1L',   'Eau minérale 1 L',          'merchandise',      'd0000000-0000-4000-8000-000000000401','C62', null::text, null::numeric, 'none'),
+  ('d0000000-0000-4000-8000-000000000502', null, 'SODA-33',  'Soda 33 cl (verre)',        'merchandise',      'd0000000-0000-4000-8000-000000000401','C62', null, null, 'none'),
+  ('d0000000-0000-4000-8000-000000000503', null, 'CASIER-24','Casier 24 bouteilles',      'returnable',       'd0000000-0000-4000-8000-000000000405','C62', 'supplier', 5.000, 'none'),
+  ('d0000000-0000-4000-8000-000000000504', null, 'CAFE-GR',  'Café en grains',            'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null, 'none'),
+  ('d0000000-0000-4000-8000-000000000505', null, 'LAIT',     'Lait demi-écrémé',          'raw_material',     'd0000000-0000-4000-8000-000000000404','LTR', null, null, 'none'),
+  ('d0000000-0000-4000-8000-000000000506', null, 'FARINE',   'Farine de blé',             'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null, 'none'),
+  ('d0000000-0000-4000-8000-000000000507', null, 'SUCRE',    'Sucre',                     'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null, 'none'),
+  ('d0000000-0000-4000-8000-000000000508', null, 'CROISSANT','Croissant au beurre',       'finished_product', 'd0000000-0000-4000-8000-000000000403','C62', null, null, 'to_stock'),
+  ('d0000000-0000-4000-8000-000000000509','d0000000-0000-4000-8000-0000000000c1','EXPRESSO','Expresso',     'finished_product', 'd0000000-0000-4000-8000-000000000402','C62', null, null, 'on_sale'),
+  ('d0000000-0000-4000-8000-000000000510','d0000000-0000-4000-8000-0000000000c1','CAPPU',   'Cappuccino',   'finished_product', 'd0000000-0000-4000-8000-000000000402','C62', null, null, 'on_sale'),
+  ('d0000000-0000-4000-8000-000000000511','d0000000-0000-4000-8000-0000000000c2','GATEAU-CH','Gâteau au chocolat (8 parts)','finished_product','d0000000-0000-4000-8000-000000000403','C62', null, null, 'to_stock'),
+  ('d0000000-0000-4000-8000-000000000512','d0000000-0000-4000-8000-0000000000c2','TRAITEUR','Prestation traiteur (heure)','service', null,'HUR', null, null, 'none')
+) as v(id, org, code, name, nature, fam, unit, own, dep, recipe);
 
 -- Default taxes: VAT 19 % on drinks and services, 7 % on food and raw materials;
 -- FODEC on the sodas (provisional, to exercise compounding later).

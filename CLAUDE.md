@@ -41,3 +41,4 @@ Production never receives a change that was not tested on preview. Every schema 
 - Batches and expiry dates stay out of V1.
 - Nothing blocks the user: anything missing becomes a warning with a button to fix it.
 - Test data may be reset, never converted.
+- No unnecessary fields: once we agree a field is not needed, it is deleted (migration + model), never just hidden.
