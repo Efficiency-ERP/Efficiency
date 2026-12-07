@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { createArticle, getPriceLists, savePriceListItem } from "@/lib/supabase/articles"
 import { useArticlesStore } from "@/contexts/articles-store"
@@ -28,16 +28,21 @@ export default function AddArticlePage() {
   const [priceLists, setPriceLists] = useState<PriceList[]>([])
   const [price, setPrice] = useState(emptyPrice())
 
-  // Defaults: piece, VAT 19 % on both flows, shared across the group.
-  const defaults = useMemo(() => {
+  // Defaults: unit (C62), VAT 19 % on both flows, shared across the group.
+  // Filled in once the lists are loaded, without touching what was typed
+  // (adding a unit or a family must not reset the form).
+  const [form, setForm] = useState(emptyArticleForm())
+  const defaultsApplied = useRef(false)
+  useEffect(() => {
+    if (defaultsApplied.current || units.length === 0 || taxes.length === 0) return
+    defaultsApplied.current = true
     const vat19 = taxes.find((t) => t.code === "TN-TVA-19")
-    return emptyArticleForm({
-      unitId: units.find((u) => u.code === "C62")?.id,
-      taxes: vat19 ? [{ tax_id: vat19.id, flow: "sales" }, { tax_id: vat19.id, flow: "purchases" }] : [],
-    })
+    setForm((f) => ({
+      ...f,
+      base_unit_id: f.base_unit_id || units.find((u) => u.code === "C62")?.id || "",
+      taxes: f.taxes.length ? f.taxes : vat19 ? [{ tax_id: vat19.id, flow: "sales" }, { tax_id: vat19.id, flow: "purchases" }] : [],
+    }))
   }, [units, taxes])
-  const [form, setForm] = useState(defaults)
-  useEffect(() => { setForm(defaults) }, [defaults])
 
   useEffect(() => {
     getPriceLists().then(setPriceLists).catch((err) => console.error(err))
