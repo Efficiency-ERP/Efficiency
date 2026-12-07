@@ -23,6 +23,7 @@ export type ContactTerms = Row<"contact_terms">
 export type Unit = Row<"units">
 export type Tax = Row<"taxes">
 export type ArticleFamily = Row<"article_families">
+export type ArticleCategory = Row<"article_categories">
 export type Article = Row<"articles">
 export type ArticleTax = Row<"article_taxes">
 export type ArticlePackaging = Row<"article_packagings">
@@ -42,9 +43,6 @@ export type PaymentMethod = "cash" | "cheque" | "transfer" | "bill" | "card"
 export type TermsStatus = "active" | "watch" | "blocked" | "litigation"
 export type VatExemption = "none" | "exempt" | "suspended"
 
-export type ArticleNature =
-  | "merchandise" | "raw_material" | "finished_product"
-  | "service" | "expense_item" | "returnable"
 export type TaxFlow = "sales" | "purchases"
 
 // JSON columns

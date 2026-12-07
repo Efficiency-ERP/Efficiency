@@ -9,12 +9,13 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ArticlePackagingCard } from "@/components/article-packaging-card"
 import { ArticlePricesCard } from "@/components/article-prices-card"
-import { ARTICLE_NATURE_LABELS, formatAmount, frLabel, label, organizationName } from "@/lib/labels"
+import { formatAmount, frLabel, organizationName } from "@/lib/labels"
+import { ACCOUNT_SLOTS, effectiveAccount } from "@/components/article-form"
 
 export default function ArticleSummaryPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const router = useRouter()
-  const { articles, units, taxes, families, loading } = useArticlesStore()
+  const { articles, units, taxes, families, categories, loading } = useArticlesStore()
   const { organizations } = useUser()
   const article = articles.find((a) => a.id === id)
 
@@ -35,6 +36,12 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
     .map((t) => frLabel(t!.labels, t!.code))
   const salesTaxes = taxNames("sales")
   const purchaseTaxes = taxNames("purchases")
+  const category = categories.find((c) => c.id === article.category_id)
+  // An article with taxes on a flow is traded on it, so it needs that account.
+  const missingAccounts = [
+    salesTaxes.length > 0 && !effectiveAccount(article, category, "sales_account_number") ? "de vente" : null,
+    purchaseTaxes.length > 0 && !effectiveAccount(article, category, "purchases_account_number") ? "d'achat" : null,
+  ].filter(Boolean)
 
   return (
     <div className="space-y-6">
@@ -42,7 +49,7 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
         <div>
           <h1 className="text-2xl font-bold">{article.code} — {article.name}</h1>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Badge variant="outline">{label(ARTICLE_NATURE_LABELS, article.nature)}</Badge>
+            <Badge variant="outline">{category ? frLabel(category.labels, category.code) : "-"}</Badge>
             {article.organization_id
               ? <Badge variant="secondary">Seulement {organizationName(organizations.find((o) => o.id === article.organization_id))}</Badge>
               : <Badge variant="secondary">Toutes les sociétés</Badge>}
@@ -52,7 +59,14 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
         <Button variant="outline" onClick={() => router.push(`/dashboard/articles/${id}/edit`)}>Modifier l&apos;article</Button>
       </div>
 
-      {salesTaxes.length === 0 && article.nature !== "expense_item" && (
+      {missingAccounts.length > 0 && (
+        <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+          <span>Compte {missingAccounts.join(" et ")} manquant : ni l&apos;article ni sa catégorie n&apos;en ont.</span>
+          <Button size="sm" variant="outline" onClick={() => router.push(`/dashboard/articles/${id}/edit`)}>Compléter</Button>
+        </div>
+      )}
+
+      {salesTaxes.length === 0 && category?.code !== "expense" && (
         <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
           <span>Aucune taxe à la vente : vérifiez si la TVA s&apos;applique.</span>
           <Button size="sm" variant="outline" onClick={() => router.push(`/dashboard/articles/${id}/edit`)}>Compléter</Button>
@@ -65,16 +79,27 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
           <CardContent className="space-y-2 text-sm">
             <div><span className="text-muted-foreground">Unité :</span> {unit ? frLabel(unit.labels, unit.code) : "-"}</div>
             <div><span className="text-muted-foreground">Famille :</span> {family?.name ?? "-"}</div>
-            {article.nature === "returnable" && (
+            {article.deposit_amount !== null && (
               <>
+                <div><span className="text-muted-foreground">Consigne :</span> {formatAmount(article.deposit_amount)} DT</div>
                 <div><span className="text-muted-foreground">Propriété :</span> {article.ownership === "supplier" ? "Au fournisseur" : "À nous"}</div>
-                {article.deposit_amount !== null && <div><span className="text-muted-foreground">Consigne :</span> {formatAmount(article.deposit_amount)} DT</div>}
               </>
             )}
-            {article.recipe_mode !== "none" && (
-              <div><span className="text-muted-foreground">Recette :</span> {article.recipe_mode === "on_sale" ? "Consommée à la vente" : "Fabriquée vers le stock"}</div>
-            )}
-            {article.expense_account_number && <div><span className="text-muted-foreground">Compte de charge :</span> {article.expense_account_number}</div>}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Comptes</CardTitle></CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {ACCOUNT_SLOTS.map((slot) => {
+              const own = article[slot.key]
+              const value = effectiveAccount(article, category, slot.key)
+              return (
+                <div key={slot.key}>
+                  <span className="text-muted-foreground">{slot.label} :</span> {value ?? "-"}
+                  {value && !own && <span className="text-muted-foreground"> (catégorie)</span>}
+                </div>
+              )
+            })}
           </CardContent>
         </Card>
         <Card>

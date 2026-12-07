@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/client"
 import type {
-  Article, ArticleBarcode, ArticleFamily, ArticlePackaging, Insert, PriceList,
+  Article, ArticleBarcode, ArticleCategory, ArticleFamily, ArticlePackaging, Insert, PriceList,
   PriceListItem, Tax, TaxFlow, Unit, Update,
 } from "@/types/database"
 
@@ -104,6 +104,28 @@ export async function getTaxes(): Promise<Tax[]> {
   const { data, error } = await supabase.from("taxes").select("*").order("sequence").order("code")
   if (error) throw error
   return data || []
+}
+
+// Catégories comptables: the convention's (tenant_id null, read-only) and the group's own.
+export async function getCategories(): Promise<ArticleCategory[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("article_categories").select("*").eq("active", true).order("code")
+  if (error) throw error
+  return data || []
+}
+
+export async function createCategory(category: Insert<"article_categories">): Promise<ArticleCategory> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("article_categories").insert(category).select().single()
+  if (error) throw error
+  return data
+}
+
+export async function updateCategory(id: string, patch: Update<"article_categories">): Promise<ArticleCategory> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("article_categories").update(patch).eq("id", id).select().single()
+  if (error) throw error
+  return data
 }
 
 export async function getFamilies(): Promise<ArticleFamily[]> {

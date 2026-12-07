@@ -1,6 +1,6 @@
 // French labels for the V1 codes stored in English in the database.
 import type {
-  ArticleNature, ContactRoleName, ContactType, Organization, PaymentMethod,
+  ContactRoleName, ContactType, Organization, PaymentMethod,
   Role, TermsStatus, VatExemption,
 } from "@/types/database"
 
@@ -51,15 +51,6 @@ export const VAT_EXEMPTION_LABELS: Record<VatExemption, string> = {
   none: "Aucune",
   exempt: "Exonéré",
   suspended: "En suspension",
-}
-
-export const ARTICLE_NATURE_LABELS: Record<ArticleNature, string> = {
-  merchandise: "Marchandise",
-  raw_material: "Matière première",
-  finished_product: "Produit fini",
-  service: "Service",
-  expense_item: "Charge",
-  returnable: "Emballage consigné",
 }
 
 export const VAT_STATUS_LABELS: Record<string, string> = {

@@ -87,6 +87,54 @@ export type Database = {
           },
         ]
       }
+      article_categories: {
+        Row: {
+          active: boolean
+          code: string
+          conventions: string[]
+          created_at: string
+          created_by: string | null
+          id: string
+          labels: NonNullable<Json>
+          purchases_account_number: string | null
+          sales_account_number: string | null
+          stock_account_number: string | null
+          tenant_id: string | null
+          updated_at: string
+          variation_account_number: string | null
+        }
+        Insert: {
+          active?: boolean
+          code: string
+          conventions?: string[]
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          labels?: NonNullable<Json>
+          purchases_account_number?: string | null
+          sales_account_number?: string | null
+          stock_account_number?: string | null
+          tenant_id?: string | null
+          updated_at?: string
+          variation_account_number?: string | null
+        }
+        Update: {
+          active?: boolean
+          code?: string
+          conventions?: string[]
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          labels?: NonNullable<Json>
+          purchases_account_number?: string | null
+          sales_account_number?: string | null
+          stock_account_number?: string | null
+          tenant_id?: string | null
+          updated_at?: string
+          variation_account_number?: string | null
+        }
+        Relationships: []
+      }
       article_families: {
         Row: {
           code: string
@@ -284,15 +332,17 @@ export type Database = {
           created_at: string
           created_by: string | null
           deposit_amount: number | null
-          expense_account_number: string | null
           family_id: string | null
           id: string
           labels: NonNullable<Json>
           name: string
-          nature: string
+          category_id: string
           organization_id: string | null
           ownership: string | null
-          recipe_mode: string
+          sales_account_number: string | null
+          purchases_account_number: string | null
+          stock_account_number: string | null
+          variation_account_number: string | null
           tenant_id: string
           updated_at: string
         }
@@ -304,15 +354,17 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           deposit_amount?: number | null
-          expense_account_number?: string | null
           family_id?: string | null
           id?: string
           labels?: NonNullable<Json>
           name: string
-          nature: string
+          category_id: string
           organization_id?: string | null
           ownership?: string | null
-          recipe_mode?: string
+          sales_account_number?: string | null
+          purchases_account_number?: string | null
+          stock_account_number?: string | null
+          variation_account_number?: string | null
           tenant_id: string
           updated_at?: string
         }
@@ -323,15 +375,17 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           deposit_amount?: number | null
-          expense_account_number?: string | null
           family_id?: string | null
           id?: string
           labels?: NonNullable<Json>
           name?: string
-          nature?: string
+          category_id?: string
           organization_id?: string | null
           ownership?: string | null
-          recipe_mode?: string
+          sales_account_number?: string | null
+          purchases_account_number?: string | null
+          stock_account_number?: string | null
+          variation_account_number?: string | null
           tenant_id?: string
           updated_at?: string
         }
@@ -1390,15 +1444,17 @@ export type Database = {
           created_by: string | null
           default_price: number | null
           deposit_amount: number | null
-          expense_account_number: string | null
           family_id: string | null
           id: string | null
           labels: Json | null
           name: string | null
-          nature: string | null
+          category_id: string | null
           organization_id: string | null
           ownership: string | null
-          recipe_mode: string | null
+          sales_account_number: string | null
+          purchases_account_number: string | null
+          stock_account_number: string | null
+          variation_account_number: string | null
           tenant_id: string | null
           updated_at: string | null
           viewing_organization_id: string | null

@@ -14,16 +14,15 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { SectionTabs } from "@/components/section-tabs"
 import { ARTICLES_TABS } from "@/lib/section-tabs-config"
 import { getDefaultPrices, type ArticleWithTaxes } from "@/lib/supabase/articles"
-import { ARTICLE_NATURE_LABELS, formatAmount, frLabel, label, organizationName } from "@/lib/labels"
-import type { ArticleNature } from "@/types/database"
+import { formatAmount, frLabel, organizationName } from "@/lib/labels"
 
 export default function ListArticlesPage() {
   const router = useRouter()
-  const { articles, units, taxes, families, loading } = useArticlesStore()
+  const { articles, units, taxes, families, categories, loading } = useArticlesStore()
   const { organizations } = useUser()
   const { selectedOrgId } = useOrganizationSelection()
   const [search, setSearch] = useState("")
-  const [natureFilter, setNatureFilter] = useState<string>("all")
+  const [categoryFilter, setCategoryFilter] = useState<string>("all")
   const [familyFilter, setFamilyFilter] = useState<string>("all")
   const [showInactive, setShowInactive] = useState(false)
   const [prices, setPrices] = useState<Map<string, number> | null>(null)
@@ -57,13 +56,13 @@ export default function ListArticlesPage() {
         const q = search.toLowerCase()
         if (!a.code.toLowerCase().includes(q) && !a.name.toLowerCase().includes(q)) return false
       }
-      if (natureFilter !== "all" && a.nature !== natureFilter) return false
+      if (categoryFilter !== "all" && a.category_id !== categoryFilter) return false
       if (familyFilter !== "all" && a.family_id !== familyFilter) return false
       // A company sees the shared articles and its own.
       if (selectedOrgId !== "all" && a.organization_id !== null && a.organization_id !== selectedOrgId) return false
       return true
     })
-  }, [articles, search, natureFilter, familyFilter, showInactive, selectedOrgId])
+  }, [articles, search, categoryFilter, familyFilter, showInactive, selectedOrgId])
 
   const columns: ColumnDef<ArticleWithTaxes>[] = [
     {
@@ -86,9 +85,12 @@ export default function ListArticlesPage() {
       ),
     },
     {
-      accessorKey: "nature",
-      header: "Nature",
-      cell: ({ row }) => label(ARTICLE_NATURE_LABELS, row.original.nature),
+      id: "category",
+      header: "Catégorie",
+      cell: ({ row }) => {
+        const c = categories.find((x) => x.id === row.original.category_id)
+        return c ? frLabel(c.labels, c.code) : "-"
+      },
     },
     {
       id: "family",
@@ -138,12 +140,12 @@ export default function ListArticlesPage() {
         <>
           <div className="flex flex-wrap items-center gap-4">
             <Input placeholder="Rechercher par code ou désignation..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
-            <Select value={natureFilter} onValueChange={setNatureFilter}>
-              <SelectTrigger className="w-[190px]"><SelectValue placeholder="Toutes les natures" /></SelectTrigger>
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger className="w-[190px]"><SelectValue placeholder="Toutes les catégories" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Toutes les natures</SelectItem>
-                {(Object.keys(ARTICLE_NATURE_LABELS) as ArticleNature[]).map((n) => (
-                  <SelectItem key={n} value={n}>{ARTICLE_NATURE_LABELS[n]}</SelectItem>
+                <SelectItem value="all">Toutes les catégories</SelectItem>
+                {categories.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>{frLabel(c.labels, c.code)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

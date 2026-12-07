@@ -62,7 +62,7 @@ const allNavigationItems: NavigationItem[] = [
     title: "Articles",
     url: "/dashboard/articles",
     icon: Newspaper,
-    activePaths: ["/dashboard/price-lists", "/dashboard/stock", "/dashboard/issues"],
+    activePaths: ["/dashboard/price-lists", "/dashboard/article-categories", "/dashboard/stock", "/dashboard/issues"],
   },
 ]
 
@@ -109,6 +109,9 @@ function generateBreadcrumbs(path: string): Array<{ label: string; href: string;
     breadcrumbs.push({ label: "Factures", href: "/dashboard/invoices", isLast: true })
   } else if (pathSegments.includes("contacts")) {
     breadcrumbs.push({ label: "Contacts", href: "/dashboard/contacts", isLast: true })
+  } else if (pathSegments.includes("article-categories")) {
+    breadcrumbs.push({ label: "Articles", href: "/dashboard/articles", isLast: false })
+    breadcrumbs.push({ label: "Catégories", href: "/dashboard/article-categories", isLast: true })
   } else if (pathSegments.includes("price-lists")) {
     breadcrumbs.push({ label: "Articles", href: "/dashboard/articles", isLast: false })
     breadcrumbs.push({ label: "Tarifs", href: "/dashboard/price-lists", isLast: true })

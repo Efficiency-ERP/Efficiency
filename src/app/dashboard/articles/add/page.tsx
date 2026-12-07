@@ -22,7 +22,7 @@ export default function AddArticlePage() {
   const router = useRouter()
   const { selectedOrgId } = useOrganizationSelection()
   const { organizations } = useUser()
-  const { addArticle, units, taxes, loading: storeLoading } = useArticlesStore()
+  const { addArticle, units, taxes, categories, loading: storeLoading } = useArticlesStore()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [priceLists, setPriceLists] = useState<PriceList[]>([])
@@ -34,15 +34,16 @@ export default function AddArticlePage() {
   const [form, setForm] = useState(emptyArticleForm())
   const defaultsApplied = useRef(false)
   useEffect(() => {
-    if (defaultsApplied.current || units.length === 0 || taxes.length === 0) return
+    if (defaultsApplied.current || units.length === 0 || taxes.length === 0 || categories.length === 0) return
     defaultsApplied.current = true
     const vat19 = taxes.find((t) => t.code === "TN-TVA-19")
     setForm((f) => ({
       ...f,
       base_unit_id: f.base_unit_id || units.find((u) => u.code === "C62")?.id || "",
+      category_id: f.category_id || categories.find((c) => c.tenant_id === null && c.code === "merchandise")?.id || "",
       taxes: f.taxes.length ? f.taxes : vat19 ? [{ tax_id: vat19.id, flow: "sales" }, { tax_id: vat19.id, flow: "purchases" }] : [],
     }))
-  }, [units, taxes])
+  }, [units, taxes, categories])
 
   useEffect(() => {
     getPriceLists().then(setPriceLists).catch((err) => console.error(err))
