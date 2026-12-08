@@ -1,6 +1,3 @@
-// Generated from the efficiency-preview database (Supabase type generator).
-// Regenerate after every migration; do not edit by hand.
-
 export type Json =
   | string
   | number
@@ -103,6 +100,7 @@ export type Database = {
           updated_at: string
           variation_account_number: string | null
         }
+        ComputedFields: never
         Insert: {
           active?: boolean
           code: string
@@ -133,7 +131,22 @@ export type Database = {
           updated_at?: string
           variation_account_number?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "article_categories_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "article_categories_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       article_families: {
         Row: {
@@ -328,6 +341,7 @@ export type Database = {
         Row: {
           active: boolean
           base_unit_id: string
+          category_id: string
           code: string
           created_at: string
           created_by: string | null
@@ -336,20 +350,20 @@ export type Database = {
           id: string
           labels: NonNullable<Json>
           name: string
-          category_id: string
           organization_id: string | null
           ownership: string | null
-          sales_account_number: string | null
           purchases_account_number: string | null
+          sales_account_number: string | null
           stock_account_number: string | null
-          variation_account_number: string | null
           tenant_id: string
           updated_at: string
+          variation_account_number: string | null
         }
         ComputedFields: never
         Insert: {
           active?: boolean
           base_unit_id: string
+          category_id: string
           code: string
           created_at?: string
           created_by?: string | null
@@ -358,19 +372,19 @@ export type Database = {
           id?: string
           labels?: NonNullable<Json>
           name: string
-          category_id: string
           organization_id?: string | null
           ownership?: string | null
-          sales_account_number?: string | null
           purchases_account_number?: string | null
+          sales_account_number?: string | null
           stock_account_number?: string | null
-          variation_account_number?: string | null
           tenant_id: string
           updated_at?: string
+          variation_account_number?: string | null
         }
         Update: {
           active?: boolean
           base_unit_id?: string
+          category_id?: string
           code?: string
           created_at?: string
           created_by?: string | null
@@ -379,15 +393,14 @@ export type Database = {
           id?: string
           labels?: NonNullable<Json>
           name?: string
-          category_id?: string
           organization_id?: string | null
           ownership?: string | null
-          sales_account_number?: string | null
           purchases_account_number?: string | null
+          sales_account_number?: string | null
           stock_account_number?: string | null
-          variation_account_number?: string | null
           tenant_id?: string
           updated_at?: string
+          variation_account_number?: string | null
         }
         Relationships: [
           {
@@ -395,6 +408,13 @@ export type Database = {
             columns: ["base_unit_id"]
             isOneToOne: false
             referencedRelation: "units"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "articles_category_id_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "article_categories"
             referencedColumns: ["id"]
           },
           {
@@ -1439,6 +1459,7 @@ export type Database = {
         Row: {
           active: boolean | null
           base_unit_id: string | null
+          category_id: string | null
           code: string | null
           created_at: string | null
           created_by: string | null
@@ -1448,15 +1469,14 @@ export type Database = {
           id: string | null
           labels: Json | null
           name: string | null
-          category_id: string | null
           organization_id: string | null
           ownership: string | null
-          sales_account_number: string | null
           purchases_account_number: string | null
+          sales_account_number: string | null
           stock_account_number: string | null
-          variation_account_number: string | null
           tenant_id: string | null
           updated_at: string | null
+          variation_account_number: string | null
           viewing_organization_id: string | null
         }
         ComputedFields: never
@@ -1466,6 +1486,13 @@ export type Database = {
             columns: ["base_unit_id"]
             isOneToOne: false
             referencedRelation: "units"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "articles_category_id_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "article_categories"
             referencedColumns: ["id"]
           },
           {
@@ -1640,3 +1667,4 @@ export const Constants = {
     Enums: {},
   },
 } as const
+
