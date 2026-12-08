@@ -11,9 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ROLE_LABELS, organizationName } from "@/lib/labels"
-import type { Language } from "@/types/database"
 import { ChevronUp, ChevronDown } from "lucide-react"
 
 export default function SettingsPage() {
@@ -21,7 +19,6 @@ export default function SettingsPage() {
   const { navigationItems } = useNavigation()
   const { prefs, loaded: sidebarPrefsLoaded, toggleHidden, move, reset: resetSidebarPrefs } = useSidebarPrefs()
   const [userName, setUserName] = useState(user.name)
-  const [language, setLanguage] = useState<Language>(user.language)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -37,7 +34,7 @@ export default function SettingsPage() {
     setSaving(true)
     setError(null)
     try {
-      await updateUser({ name: userName, language })
+      await updateUser({ name: userName })
     } catch (err) {
       setError(err instanceof Error ? err.message : "Échec de l'enregistrement")
       setSaving(false)
@@ -58,21 +55,9 @@ export default function SettingsPage() {
         <CardContent className="space-y-4">
           <div className="grid gap-2"><Label>Nom</Label><Input value={userName} onChange={(e) => setUserName(e.target.value)} /></div>
           <div className="grid gap-2"><Label>Email</Label><Input value={user.email} readOnly disabled /></div>
-          <div className="grid gap-2">
-            <Label>Langue</Label>
-            <Select value={language} onValueChange={(v) => setLanguage(v as Language)}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="fr">Français</SelectItem>
-                <SelectItem value="en">English</SelectItem>
-                <SelectItem value="ar">العربية</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">L&apos;application reste en français pour l&apos;instant ; ce choix servira aux traductions.</p>
-          </div>
           <div className="flex gap-2">
             <Button onClick={handleSaveProfile} disabled={saving}>{saving ? "Enregistrement..." : "Enregistrer"}</Button>
-            <Button variant="outline" onClick={() => { setUserName(user.name); setLanguage(user.language) }}>Réinitialiser</Button>
+            <Button variant="outline" onClick={() => setUserName(user.name)}>Réinitialiser</Button>
           </div>
         </CardContent>
       </Card>
