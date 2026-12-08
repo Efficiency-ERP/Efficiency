@@ -9,6 +9,13 @@
 
 Both are in eu-central-1 (Frankfurt). The old Vercel/Supabase accounts are a read-only reference: never touch them.
 
+## Who does what (models)
+
+- **Main session (Opus):** discussion, design, the model doc, migrations (shown, then applied to preview), review of every change before it is committed, commits and pushes.
+- **`implementer` agent (Sonnet):** writes the code once a change is agreed, from a precise brief. It never touches a database, never commits or pushes.
+- **`reader` agent (Haiku):** reads the code and reports (where something is used, what a screen does, what a change would touch). Read-only.
+- The main session reviews the implementer's diff (and checks any reader finding it acts on) before committing. Small fixes of a few lines are made directly, without an agent.
+
 ## Source of truth
 
 - V1 model (schema, calculation engine, 10 worked examples): https://claude.ai/artifact/DuNag41LNh9poDDnzjizXb
