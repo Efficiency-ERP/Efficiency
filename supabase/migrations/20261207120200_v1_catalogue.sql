@@ -75,7 +75,7 @@ insert into public.taxes (code, kind, method, rate, fixed_amount, applies_to, co
   ('TN-TVA-19',   'vat',        'percent', 19,   null,  'both',  false, 30, 'invoice', '{"en":"VAT 19%","fr":"TVA 19 %","ar":"أداء على القيمة المضافة 19%"}'),
   ('TN-TVA-13',   'vat',        'percent', 13,   null,  'both',  false, 30, 'invoice', '{"en":"VAT 13%","fr":"TVA 13 %","ar":"أداء على القيمة المضافة 13%"}'),
   ('TN-TVA-7',    'vat',        'percent', 7,    null,  'both',  false, 30, 'invoice', '{"en":"VAT 7%","fr":"TVA 7 %","ar":"أداء على القيمة المضافة 7%"}'),
-  ('TN-TVA-0',    'vat',        'percent', 0,    null,  'both',  false, 30, 'invoice', '{"en":"VAT 0% / exempt","fr":"TVA 0 % / exonéré","ar":"معفى"}'),
+  ('TN-TVA-0',    'vat',        'percent', 0,    null,  'both',  false, 30, 'invoice', '{"en":"VAT exempt","fr":"Exonéré de TVA","ar":"معفى من الأداء على القيمة المضافة"}'),
   ('TN-FODEC-1',  'fodec',      'percent', 1,    null,  'sales', true,  20, null,      '{"en":"FODEC 1% (provisional)","fr":"FODEC 1 % (fictif)","ar":"فوداك 1%"}'),
   ('TN-TIMBRE',   'stamp_duty', 'fixed',   null, 1.000, 'sales', false, 90, null,      '{"en":"Stamp duty (provisional)","fr":"Droit de timbre (fictif)","ar":"معلوم الطابع الجبائي"}');
 
