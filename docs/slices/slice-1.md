@@ -115,9 +115,6 @@ consignments, printing, adding a company. One list controls this: `src/lib/v1-sc
 ## Open items (data or screens only, no structure)
 
 - **Cofounder to confirm**: the TN category account numbers, FODEC and stamp duty (rows marked "fictif").
-- **Company setting "Consignes"** (`settings.deposits_enabled`) is saved but nothing reacts to it yet. Proposed: off →
-  no deposit warnings for that company, no consigne link on its packagings; off for the whole group → no Consigne card.
-  Screen-only change, waiting for a decision.
 - **Hidden legacy screens** still use the old company fields and `contacts.internal_organization_id`. They are rewritten in
   their own slices; until then they stay hidden.
 - **Supabase advisor**: "leaked password protection" is off. It's an Auth setting, not a migration; to switch on in both
@@ -127,6 +124,12 @@ consignments, printing, adding a company. One list controls this: `src/lib/v1-sc
 - **Production starts empty** after the merge; a one-off setup for the real companies comes later.
 - **Browser tests** can't run from the build environment (its network blocks Supabase). Checks were done by acting as each
   demo user in SQL, plus `tsc`, lint and `next build`; the test checklist is in the pull request.
+
+## Suggestions for later (not in this slice)
+
+- **Company setting "Consignes"** (`settings.deposits_enabled`) is saved but nothing reacts to it yet. Suggestion: off →
+  no deposit warnings for that company, no consigne link on its packagings; off for the whole group → no Consigne card.
+  Screen-only, no structure change. Kept for later on 11 Dec 2026.
 
 ## Checks done on preview
 
