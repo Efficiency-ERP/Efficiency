@@ -39,7 +39,14 @@ Screens not yet moved to the new tables are hidden, never left broken.
 3. Fixes are re-applied to preview only.
 4. Only after the user approves the slice: merge to `main`, then apply **the same files** to **production** (`yxvtlhgopujigpszqdbt`).
 
-Production never receives a change that was not tested on preview. Every schema change goes through a migration file: no structural edits by hand in either dashboard (editing test data is fine). Both projects' migration lists must match once a slice is merged.
+Production never receives a change that was not tested on preview.
+
+## One migration per slice, locked
+
+- Each slice has **one** migration file. While the slice is under test it is edited in place and preview is rebuilt from it (test data is reset).
+- When the slice is locked, its file's SHA-256 goes into `supabase/migrations/locked.sha256`; `npm run build` (and Vercel) fails if a locked file changes.
+- A locked slice is never edited. A change to it is a **new** migration file in the slice that needs it, recorded with its reason under "Changes after lock" in `docs/slices/slice-N.md`.
+- Each slice's decisions, open items and checks live in `docs/slices/slice-N.md`. Slice 1 is locked: `docs/slices/slice-1.md`. Every schema change goes through a migration file: no structural edits by hand in either dashboard (editing test data is fine). Both projects' migration lists must match once a slice is merged.
 
 ## Product rules
 
