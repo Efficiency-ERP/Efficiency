@@ -85,7 +85,7 @@ insert into public.taxes (code, kind, method, rate, fixed_amount, applies_to, co
 -- Four account numbers, each optional, resolved in each company's chart
 -- (the same pattern as taxes). The article may override any of them.
 -- Behaviours do not come from the category:
---   · returnable = deposit_amount is set (ownership only with it);
+--   · returnable = articles.returnable (the deposit is its price);
 --   · recipe     = a recipe exists (recipes.mode, production slice);
 --   · stock      = a per-company stock record exists (stock slice).
 -- ---------------------------------------------------------------------
@@ -162,10 +162,11 @@ create table public.articles (
   purchases_account_number text,
   stock_account_number     text,
   variation_account_number text,
-  ownership               text check (ownership in ('own','supplier')),
-  deposit_amount          public.money3,                -- set = returnable (consigné)
-  active                  bool not null default true,
-  constraint articles_ownership_needs_deposit check (ownership is null or deposit_amount is not null)
+  -- A returnable container (crate, bottle). Its deposit is its price in
+  -- the price lists, posted through its category (4196 / 4096), not a sale.
+  -- Who owns the containers comes from the consignment movements.
+  returnable              bool not null default false,
+  active                  bool not null default true
 );
 create index on public.articles (tenant_id);
 create index on public.articles (organization_id);

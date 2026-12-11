@@ -137,27 +137,27 @@ insert into public.article_categories (id, tenant_id, code, labels, sales_accoun
 
 -- organization_id empty = shared; filled = that company only.
 -- cat = a global category code, or 'boisson' (the group's own).
-insert into public.articles (id, tenant_id, organization_id, code, name, category_id, family_id, base_unit_id, ownership, deposit_amount)
+insert into public.articles (id, tenant_id, organization_id, code, name, category_id, family_id, base_unit_id, returnable)
 select v.id::uuid, 'd0000000-0000-4000-8000-000000000001', v.org::uuid, v.code, v.name,
        (select id from public.article_categories c
          where c.code = v.cat and (c.tenant_id is null or c.tenant_id = 'd0000000-0000-4000-8000-000000000001')
          order by c.tenant_id nulls last limit 1),
        v.fam::uuid,
-       (select id from public.units where tenant_id is null and code = v.unit), v.own, v.dep
+       (select id from public.units where tenant_id is null and code = v.unit), v.ret
 from (values
-  ('d0000000-0000-4000-8000-000000000501', null, 'EAU-1L',   'Eau minérale 1 L',          'boisson',          'd0000000-0000-4000-8000-000000000401','C62', null::text, null::numeric),
-  ('d0000000-0000-4000-8000-000000000502', null, 'SODA-33',  'Soda 33 cl (verre)',        'boisson',          'd0000000-0000-4000-8000-000000000401','C62', null, null),
-  ('d0000000-0000-4000-8000-000000000503', null, 'CASIER-24','Casier 24 bouteilles',      'returnable',       'd0000000-0000-4000-8000-000000000405','C62', 'supplier', 5.000),
-  ('d0000000-0000-4000-8000-000000000504', null, 'CAFE-GR',  'Café en grains',            'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null),
-  ('d0000000-0000-4000-8000-000000000505', null, 'LAIT',     'Lait demi-écrémé',          'raw_material',     'd0000000-0000-4000-8000-000000000404','LTR', null, null),
-  ('d0000000-0000-4000-8000-000000000506', null, 'FARINE',   'Farine de blé',             'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null),
-  ('d0000000-0000-4000-8000-000000000507', null, 'SUCRE',    'Sucre',                     'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', null, null),
-  ('d0000000-0000-4000-8000-000000000508', null, 'CROISSANT','Croissant au beurre',       'finished_product', 'd0000000-0000-4000-8000-000000000403','C62', null, null),
-  ('d0000000-0000-4000-8000-000000000509','d0000000-0000-4000-8000-0000000000c1','EXPRESSO','Expresso',     'finished_product', 'd0000000-0000-4000-8000-000000000402','C62', null, null),
-  ('d0000000-0000-4000-8000-000000000510','d0000000-0000-4000-8000-0000000000c1','CAPPU',   'Cappuccino',   'finished_product', 'd0000000-0000-4000-8000-000000000402','C62', null, null),
-  ('d0000000-0000-4000-8000-000000000511','d0000000-0000-4000-8000-0000000000c2','GATEAU-CH','Gâteau au chocolat (8 parts)','finished_product','d0000000-0000-4000-8000-000000000403','C62', null, null),
-  ('d0000000-0000-4000-8000-000000000512','d0000000-0000-4000-8000-0000000000c2','TRAITEUR','Prestation traiteur (heure)','service', null,'HUR', null, null)
-) as v(id, org, code, name, cat, fam, unit, own, dep);
+  ('d0000000-0000-4000-8000-000000000501', null, 'EAU-1L',   'Eau minérale 1 L',          'boisson',          'd0000000-0000-4000-8000-000000000401','C62', false),
+  ('d0000000-0000-4000-8000-000000000502', null, 'SODA-33',  'Soda 33 cl (verre)',        'boisson',          'd0000000-0000-4000-8000-000000000401','C62', false),
+  ('d0000000-0000-4000-8000-000000000503', null, 'CASIER-24','Casier 24 bouteilles',      'returnable',       'd0000000-0000-4000-8000-000000000405','C62', true),
+  ('d0000000-0000-4000-8000-000000000504', null, 'CAFE-GR',  'Café en grains',            'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', false),
+  ('d0000000-0000-4000-8000-000000000505', null, 'LAIT',     'Lait demi-écrémé',          'raw_material',     'd0000000-0000-4000-8000-000000000404','LTR', false),
+  ('d0000000-0000-4000-8000-000000000506', null, 'FARINE',   'Farine de blé',             'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', false),
+  ('d0000000-0000-4000-8000-000000000507', null, 'SUCRE',    'Sucre',                     'raw_material',     'd0000000-0000-4000-8000-000000000404','KGM', false),
+  ('d0000000-0000-4000-8000-000000000508', null, 'CROISSANT','Croissant au beurre',       'finished_product', 'd0000000-0000-4000-8000-000000000403','C62', false),
+  ('d0000000-0000-4000-8000-000000000509','d0000000-0000-4000-8000-0000000000c1','EXPRESSO','Expresso',     'finished_product', 'd0000000-0000-4000-8000-000000000402','C62', false),
+  ('d0000000-0000-4000-8000-000000000510','d0000000-0000-4000-8000-0000000000c1','CAPPU',   'Cappuccino',   'finished_product', 'd0000000-0000-4000-8000-000000000402','C62', false),
+  ('d0000000-0000-4000-8000-000000000511','d0000000-0000-4000-8000-0000000000c2','GATEAU-CH','Gâteau au chocolat (8 parts)','finished_product','d0000000-0000-4000-8000-000000000403','C62', false),
+  ('d0000000-0000-4000-8000-000000000512','d0000000-0000-4000-8000-0000000000c2','TRAITEUR','Prestation traiteur (heure)','service', null,'HUR', false)
+) as v(id, org, code, name, cat, fam, unit, ret);
 
 -- Default taxes: VAT 19 % on drinks and services, 7 % on food and raw materials;
 -- FODEC on the sodas (provisional, to exercise compounding later).
@@ -167,7 +167,7 @@ select a.id, t.id, f.flow
   cross join (values ('sales'),('purchases')) f(flow)
   join public.taxes t on t.tenant_id is null and t.code =
        case when a.code in ('EAU-1L','SODA-33','EXPRESSO','CAPPU','TRAITEUR') then 'TN-TVA-19' else 'TN-TVA-7' end
- where a.tenant_id = 'd0000000-0000-4000-8000-000000000001' and a.deposit_amount is null;
+ where a.tenant_id = 'd0000000-0000-4000-8000-000000000001' and not a.returnable;   -- a deposit carries no VAT
 insert into public.article_taxes (article_id, tax_id, flow)
 select 'd0000000-0000-4000-8000-000000000502', id, 'sales' from public.taxes where tenant_id is null and code = 'TN-FODEC-1';
 
@@ -195,6 +195,7 @@ from (values
   ('d0000000-0000-4000-8000-000000000701','d0000000-0000-4000-8000-000000000508', 1.800, 1),
   ('d0000000-0000-4000-8000-000000000701','d0000000-0000-4000-8000-000000000509', 2.000, 1),
   ('d0000000-0000-4000-8000-000000000701','d0000000-0000-4000-8000-000000000510', 3.500, 1),
+  ('d0000000-0000-4000-8000-000000000701','d0000000-0000-4000-8000-000000000503', 5.000, 1),   -- crate deposit
   ('d0000000-0000-4000-8000-000000000702','d0000000-0000-4000-8000-000000000501', 1.100, 1),
   ('d0000000-0000-4000-8000-000000000702','d0000000-0000-4000-8000-000000000501', 0.950, 100),
   ('d0000000-0000-4000-8000-000000000702','d0000000-0000-4000-8000-000000000502', 1.900, 1),
