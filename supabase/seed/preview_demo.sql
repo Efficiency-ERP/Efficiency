@@ -20,11 +20,12 @@ begin
   delete from public.articles where tenant_id = t;
   delete from public.article_families where tenant_id = t;
   delete from public.article_categories where tenant_id = t;
-  delete from public.contacts where tenant_id = t;            -- roles and terms cascade
+  delete from public.contact_terms where organization_id in (select id from public.organizations where tenant_id = t);
   delete from public.memberships where tenant_id = t;
   delete from public.notes where tenant_id = t or organization_id in (select id from public.organizations where tenant_id = t);
   delete from public.logs where tenant_id = t or organization_id in (select id from public.organizations where tenant_id = t);
-  delete from public.organizations where tenant_id = t;
+  delete from public.organizations where tenant_id = t;       -- before contacts: a company points to its contact
+  delete from public.contacts where tenant_id = t;            -- roles and terms cascade
   delete from public.logs where tenant_id = t;
   delete from public.tenants where id = t;
   delete from auth.users where email in ('admin@efficiency.demo', 'membre@efficiency.demo');
@@ -51,19 +52,32 @@ select gen_random_uuid(), u.id, u.id::text, 'email',
 -- ---- tenant, companies, memberships ----------------------------------
 insert into public.tenants (id, name) values ('d0000000-0000-4000-8000-000000000001', 'Groupe Démo');
 
-insert into public.organizations (id, tenant_id, legal_name, trade_name, tax_id, registry_id, legal_form,
-                                  address, phone, email, settings)
+-- Each company's identity is its contact (contacts belong to the group).
+insert into public.contacts (id, tenant_id, type, legal_name, display_name, tax_id, registry_id, billing_address, phone, email, bank_details)
+values
+  ('d0000000-0000-4000-8000-0000000000e1', 'd0000000-0000-4000-8000-000000000001', 'company',
+   'Café des Arts SARL', 'Café des Arts', '1234567/A/M/000', 'B01234562020',
+   '12 avenue Habib Bourguiba, 1001 Tunis', '+216 71 000 001', 'contact@cafedesarts.demo',
+   '[{"bank":"BIAT","iban":"TN59 0800 0000 0000 0000 0001"}]'),
+  ('d0000000-0000-4000-8000-0000000000e2', 'd0000000-0000-4000-8000-000000000001', 'company',
+   'Pâtisserie El Wafa SARL', 'El Wafa', '7654321/B/M/000', 'B07654322021',
+   '5 rue de Marseille, 1000 Tunis', '+216 71 000 002', 'contact@elwafa.demo', '[]');
+
+insert into public.organizations (id, tenant_id, contact_id, legal_form, settings)
 values
   ('d0000000-0000-4000-8000-0000000000c1', 'd0000000-0000-4000-8000-000000000001',
-   'Café des Arts SARL', 'Café des Arts', '1234567/A/M/000', 'B01234562020', 'SARL',
-   '12 avenue Habib Bourguiba, 1001 Tunis', '+216 71 000 001', 'contact@cafedesarts.demo',
+   'd0000000-0000-4000-8000-0000000000e1', 'SARL',
    jsonb_build_object('delivery_print','separate','deposits_enabled',true,
      'tax_variants', jsonb_build_object('sector','other','exporter',false),
      'withholding', jsonb_build_object('enabled',false,'threshold',1000,'categories','[]'::jsonb),
      'sales_terms', 'Paiement à 30 jours. Casiers consignés à restituer.')),
   ('d0000000-0000-4000-8000-0000000000c2', 'd0000000-0000-4000-8000-000000000001',
-   'Pâtisserie El Wafa SARL', 'El Wafa', '7654321/B/M/000', 'B07654322021', 'SARL',
-   '5 rue de Marseille, 1000 Tunis', '+216 71 000 002', 'contact@elwafa.demo', default);
+   'd0000000-0000-4000-8000-0000000000e2', 'SARL', default);
+
+-- El Wafa sells croissants to the café: the café buys from El Wafa's own contact.
+insert into public.contact_roles (contact_id, role) values
+  ('d0000000-0000-4000-8000-0000000000e2', 'supplier'),
+  ('d0000000-0000-4000-8000-0000000000e1', 'customer');
 
 insert into public.memberships (user_id, tenant_id, organization_id, role) values
   ('d0000000-0000-4000-8000-0000000000a1', 'd0000000-0000-4000-8000-000000000001', null, 'admin'),
@@ -106,7 +120,8 @@ values
   ('d0000000-0000-4000-8000-0000000000c1','d0000000-0000-4000-8000-000000000201', 30,'transfer', null,'active', null),
   ('d0000000-0000-4000-8000-0000000000c2','d0000000-0000-4000-8000-000000000202', 45,'bill',     null,'active', null),
   ('d0000000-0000-4000-8000-0000000000c1','d0000000-0000-4000-8000-000000000203', 30,'cheque',   null,'active', null),
-  ('d0000000-0000-4000-8000-0000000000c2','d0000000-0000-4000-8000-000000000204', 30,'transfer', null,'blocked', null);
+  ('d0000000-0000-4000-8000-0000000000c2','d0000000-0000-4000-8000-000000000204', 30,'transfer', null,'blocked', null),
+  ('d0000000-0000-4000-8000-0000000000c1','d0000000-0000-4000-8000-0000000000e2', 15,'transfer', null,'active', null);  -- the café buys from El Wafa
 
 -- ---- catalogue -------------------------------------------------------
 insert into public.article_families (id, tenant_id, parent_id, code, name) values
