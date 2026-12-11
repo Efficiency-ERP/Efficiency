@@ -2,6 +2,7 @@
 
 import { use } from "react"
 import { useContactsStore } from "@/contexts/contacts-store"
+import { useUser } from "@/contexts/user-context"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,6 +15,8 @@ export default function ContactSummaryPage({ params }: { params: Promise<{ id: s
   const { id } = use(params)
   const router = useRouter()
   const { contacts, loading } = useContactsStore()
+  const { organizations } = useUser()
+  const companyOrg = organizations.find((o) => o.contact_id === id)
 
   const contact = contacts.find((c) => c.id === id)
 
@@ -39,16 +42,21 @@ export default function ContactSummaryPage({ params }: { params: Promise<{ id: s
           <div className="flex flex-wrap gap-2 mt-2">
             <Badge variant="outline">{label(CONTACT_TYPE_LABELS, contact.type)}</Badge>
             {contact.roles.map((r) => <Badge key={r}>{CONTACT_ROLE_LABELS[r]}</Badge>)}
+            {companyOrg && <Badge variant="secondary">Société du groupe</Badge>}
             {!contact.active && <Badge variant="destructive">Désactivé</Badge>}
           </div>
         </div>
-        <Button variant="outline" onClick={() => router.push(`/dashboard/contacts/${id}/edit`)}>Modifier le contact</Button>
+        {companyOrg ? (
+          <Button variant="outline" onClick={() => router.push(`/dashboard/organizations/${companyOrg.id}/edit`)}>Modifier la société</Button>
+        ) : (
+          <Button variant="outline" onClick={() => router.push(`/dashboard/contacts/${id}/edit`)}>Modifier le contact</Button>
+        )}
       </div>
 
       {isCustomerOrSupplier && contact.type !== "individual" && !contact.tax_id && (
         <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
           <span>Matricule fiscal manquant : il sera demandé sur les factures.</span>
-          <Button size="sm" variant="outline" onClick={() => router.push(`/dashboard/contacts/${id}/edit`)}>Compléter</Button>
+          <Button size="sm" variant="outline" onClick={() => router.push(companyOrg ? `/dashboard/organizations/${companyOrg.id}/edit` : `/dashboard/contacts/${id}/edit`)}>Compléter</Button>
         </div>
       )}
 

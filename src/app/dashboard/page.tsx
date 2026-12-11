@@ -59,7 +59,7 @@ export default function DashboardHome() {
   const warnings: Warning[] = []
   for (const o of companies) {
     const name = organizationName(o)
-    if (!o.tax_id) warnings.push({ key: `mf-${o.id}`, text: `${name} : matricule fiscal manquant`, href: `/dashboard/organizations/${o.id}/edit`, action: "Compléter" })
+    if (!o.contact.tax_id) warnings.push({ key: `mf-${o.id}`, text: `${name} : matricule fiscal manquant`, href: `/dashboard/organizations/${o.id}/edit`, action: "Compléter" })
     const lists = priceLists.filter((l) => l.organization_id === o.id)
     if (!lists.some((l) => l.is_default)) {
       warnings.push({ key: `pl-${o.id}`, text: `${name} : aucun tarif par défaut`, href: "/dashboard/price-lists", action: "Créer un tarif" })

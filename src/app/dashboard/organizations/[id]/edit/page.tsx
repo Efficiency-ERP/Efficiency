@@ -11,9 +11,10 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { createClient } from "@/lib/supabase/client"
 import { errorMessage } from "@/lib/errors"
 import { VAT_STATUS_LABELS, organizationName } from "@/lib/labels"
-import type { Json, Organization, OrganizationSettings } from "@/types/database"
+import type { Contact, Json, OrganizationSettings, OrganizationWithContact } from "@/types/database"
 
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
 
@@ -42,17 +43,17 @@ type FormState = {
   withholding_categories: WithholdingCategory[]
 }
 
-function toForm(o: Organization): FormState {
+function toForm(o: OrganizationWithContact): FormState {
   const s = (o.settings ?? {}) as OrganizationSettings
   return {
-    legal_name: o.legal_name,
-    trade_name: o.trade_name ?? "",
-    tax_id: o.tax_id ?? "",
-    registry_id: o.registry_id ?? "",
+    legal_name: o.contact.legal_name,
+    trade_name: o.contact.display_name === o.contact.legal_name ? "" : o.contact.display_name,
+    tax_id: o.contact.tax_id ?? "",
+    registry_id: o.contact.registry_id ?? "",
     legal_form: o.legal_form ?? "",
-    address: o.address ?? "",
-    phone: o.phone ?? "",
-    email: o.email ?? "",
+    address: o.contact.billing_address ?? "",
+    phone: o.contact.phone ?? "",
+    email: o.contact.email ?? "",
     vat_status: o.vat_status,
     stamp_duty: o.stamp_duty,
     base_currency: o.base_currency,
@@ -73,7 +74,7 @@ const orNull = (s: string) => (s.trim() === "" ? null : s.trim())
 export default function EditOrganizationPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const router = useRouter()
-  const { organizations, loading, updateOrganization: updateInStore } = useContactsStore()
+  const { organizations, loading, updateOrganization: updateInStore, updateContact: updateContactInStore } = useContactsStore()
   const { roles, updateOrganization: updateInUser } = useUser()
   const organization = organizations.find((o) => o.id === id)
   const isAdmin = roles[id] === "admin"
@@ -117,15 +118,25 @@ export default function EditOrganizationPage({ params }: { params: Promise<{ id:
             .map((c) => ({ code: c.code.trim(), label: c.label.trim(), rate: Number(c.rate.replace(",", ".")) || 0 })),
         },
       }
+      // Identity lives on the company's contact; saved first, then the company.
+      // A plain update: the contact's roles are not touched.
+      const { data: contact, error: contactError } = await createClient()
+        .from("contacts")
+        .update({
+          legal_name: form.legal_name.trim(),
+          display_name: form.trade_name.trim() || form.legal_name.trim(),
+          tax_id: orNull(form.tax_id),
+          registry_id: orNull(form.registry_id),
+          billing_address: orNull(form.address),
+          phone: orNull(form.phone),
+          email: orNull(form.email),
+        })
+        .eq("id", organization.contact_id)
+        .select()
+        .single()
+      if (contactError) throw contactError
       const updated = await updateOrganization(id, {
-        legal_name: form.legal_name.trim(),
-        trade_name: orNull(form.trade_name),
-        tax_id: orNull(form.tax_id),
-        registry_id: orNull(form.registry_id),
         legal_form: orNull(form.legal_form),
-        address: orNull(form.address),
-        phone: orNull(form.phone),
-        email: orNull(form.email),
         vat_status: form.vat_status,
         stamp_duty: form.stamp_duty,
         base_currency: form.base_currency,
@@ -134,8 +145,10 @@ export default function EditOrganizationPage({ params }: { params: Promise<{ id:
         exchange_rate_rule: form.exchange_rate_rule,
         settings: settings as unknown as NonNullable<Json>,
       })
-      updateInStore(id, updated)
-      updateInUser(updated)
+      const merged: OrganizationWithContact = { ...updated, contact: contact as Contact }
+      updateInStore(id, merged)
+      updateContactInStore(contact.id, contact as Contact)
+      updateInUser(merged)
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch (err) {
@@ -154,7 +167,7 @@ export default function EditOrganizationPage({ params }: { params: Promise<{ id:
       {!isAdmin && (
         <div className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">Seul un administrateur peut modifier cette société.</div>
       )}
-      {!organization.tax_id && (
+      {!organization.contact.tax_id && (
         <div className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">Matricule fiscal manquant : il est imprimé sur les factures.</div>
       )}
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -169,6 +182,7 @@ export default function EditOrganizationPage({ params }: { params: Promise<{ id:
                 <Field label="Registre de commerce"><Input value={form.registry_id} onChange={(e) => set("registry_id", e.target.value)} /></Field>
                 <Field label="Forme juridique"><Input value={form.legal_form} placeholder="SARL, SA, SUARL..." onChange={(e) => set("legal_form", e.target.value)} /></Field>
               </div>
+              <p className="text-xs text-muted-foreground">Ces informations sont aussi la fiche contact de la société (visible par les sociétés du groupe).</p>
             </CardContent>
           </Card>
 

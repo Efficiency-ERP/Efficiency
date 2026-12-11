@@ -3,6 +3,7 @@
 import { use, useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { useContactsStore } from "@/contexts/contacts-store"
+import { useUser } from "@/contexts/user-context"
 import { setContactActive, updateContact } from "@/lib/supabase/contacts"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,7 +15,9 @@ export default function EditContactPage({ params }: { params: Promise<{ id: stri
   const { id } = use(params)
   const router = useRouter()
   const { contacts, loading, updateContact: updateContactInStore, setContactActive: setActiveInStore } = useContactsStore()
+  const { organizations } = useUser()
   const contact = contacts.find((c) => c.id === id)
+  const companyOrg = organizations.find((o) => o.contact_id === id)
 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -24,7 +27,12 @@ export default function EditContactPage({ params }: { params: Promise<{ id: stri
     if (contact) setForm(contactToForm(contact))
   }, [contact])
 
-  if (loading) return <div className="text-muted-foreground">Chargement...</div>
+  // A company's own contact is edited from the company's page.
+  useEffect(() => {
+    if (companyOrg) router.replace(`/dashboard/organizations/${companyOrg.id}/edit`)
+  }, [companyOrg, router])
+
+  if (loading || companyOrg) return <div className="text-muted-foreground">Chargement...</div>
   if (!contact) return (
     <div className="flex flex-col items-center justify-center gap-4 py-12">
       <h2 className="text-xl font-bold">Contact introuvable</h2>

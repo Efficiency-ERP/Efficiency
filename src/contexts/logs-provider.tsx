@@ -9,7 +9,7 @@ import type { Json } from "@/types/database"
 // The name shown for a changed record: the first name-like field of the row.
 function rowLabel(row: Json | null): string {
   if (!row || typeof row !== "object" || Array.isArray(row)) return ""
-  for (const key of ["display_name", "trade_name", "legal_name", "name", "full_name", "code", "role", "barcode"]) {
+  for (const key of ["display_name", "legal_name", "name", "full_name", "code", "role", "barcode"]) {
     const v = row[key]
     if (typeof v === "string" && v) return v
   }

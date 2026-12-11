@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react"
 import { useContactsStore } from "@/contexts/contacts-store"
+import { useUser } from "@/contexts/user-context"
 import { DataTable } from "@/components/data-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,6 +17,8 @@ import type { ColumnDef } from "@tanstack/react-table"
 export default function ListContactsPage() {
   const router = useRouter()
   const { contacts, loading } = useContactsStore()
+  const { organizations } = useUser()
+  const companyContactIds = useMemo(() => new Set(organizations.map((o) => o.contact_id)), [organizations])
   const [search, setSearch] = useState("")
   const [roleFilter, setRoleFilter] = useState<string>("all")
   const [showInactive, setShowInactive] = useState(false)
@@ -54,6 +57,7 @@ export default function ListContactsPage() {
             {row.original.display_name}
           </button>
           {!row.original.active && <Badge variant="outline">Désactivé</Badge>}
+          {companyContactIds.has(row.original.id) && <Badge variant="secondary">Société du groupe</Badge>}
         </div>
       ),
     },

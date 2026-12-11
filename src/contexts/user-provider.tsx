@@ -2,15 +2,16 @@
 
 import React, { useEffect, useMemo, useState, useCallback, useRef } from "react"
 import { useRouter } from "next/navigation"
+import { organizationName } from "@/lib/labels"
 import { createClient, resetClient } from "@/lib/supabase/client"
 import { UserContext, type AppUser, type OrganizationRoles, type TenantMembership, type UserContextType } from "./user-context"
-import type { Language, Organization, Role } from "@/types/database"
+import type { Language, OrganizationWithContact, Role } from "@/types/database"
 
 const EMPTY_USER: AppUser = { id: "", name: "", email: "", role: "", language: "fr", avatarUrl: undefined }
 
 export function UserProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AppUser>(EMPTY_USER)
-  const [organizations, setOrganizations] = useState<Organization[]>([])
+  const [organizations, setOrganizations] = useState<OrganizationWithContact[]>([])
   const [tenants, setTenants] = useState<TenantMembership[]>([])
   const [roles, setRoles] = useState<OrganizationRoles>({})
   const [loading, setLoading] = useState(true)
@@ -53,7 +54,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       const [profileResult, membershipResult, orgResult, tenantResult] = await Promise.all([
         supabase.from("users").select("id, full_name, language").eq("id", authUserId).maybeSingle(),
         supabase.from("memberships").select("tenant_id, organization_id, role").eq("user_id", authUserId),
-        supabase.from("organizations").select("*").eq("active", true).order("legal_name"),
+        supabase.from("organizations").select("*, contact:contacts!organizations_contact_id_fkey(*)").eq("active", true),
         supabase.from("tenants").select("id, name"),
       ])
 
@@ -71,7 +72,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         avatarUrl: undefined,
       })
 
-      const orgs = orgResult.data ?? []
+      const orgs = ((orgResult.data ?? []) as OrganizationWithContact[])
+        .sort((a, b) => organizationName(a).localeCompare(organizationName(b)))
       setOrganizations(orgs)
 
       const names = new Map((tenantResult.data ?? []).map((t) => [t.id, t.name]))
@@ -143,11 +145,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     tenants,
     roles,
     loading,
-    addOrganization: (organization: Organization, tenant?: TenantMembership) => {
+    addOrganization: (organization: OrganizationWithContact, tenant?: TenantMembership) => {
       setOrganizations((prev) => (prev.some((o) => o.id === organization.id) ? prev : [...prev, organization]))
       if (tenant) setTenants((prev) => (prev.some((t) => t.id === tenant.id) ? prev : [...prev, tenant]))
     },
-    updateOrganization: (organization: Organization) => {
+    updateOrganization: (organization: OrganizationWithContact) => {
       setOrganizations((prev) => prev.map((o) => (o.id === organization.id ? organization : o)))
     },
     updateUser: async (patch: Partial<AppUser>) => {

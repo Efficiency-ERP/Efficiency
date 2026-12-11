@@ -1,12 +1,12 @@
 // French labels for the V1 codes stored in English in the database.
 import type {
-  ContactRoleName, ContactType, Organization, PaymentMethod,
+  Contact, ContactRoleName, ContactType, PaymentMethod,
   Role, TermsStatus, VatExemption,
 } from "@/types/database"
 
-export function organizationName(o: Pick<Organization, "legal_name" | "trade_name"> | null | undefined): string {
+export function organizationName(o: { contact: Pick<Contact, "display_name" | "legal_name"> } | null | undefined): string {
   if (!o) return ""
-  return o.trade_name || o.legal_name
+  return o.contact.display_name || o.contact.legal_name
 }
 
 export const ROLE_LABELS: Record<Role, string> = {

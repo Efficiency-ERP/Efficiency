@@ -29,8 +29,8 @@ export default function OrganizationsPage() {
                 <Badge variant="secondary">{ROLE_LABELS[roles[org.id] ?? "none"]}</Badge>
               </div>
               <div className="text-sm text-muted-foreground">
-                {org.legal_name !== organizationName(org) && <>{org.legal_name} · </>}
-                {org.tax_id ? `MF : ${org.tax_id}` : <span className="text-amber-700">Matricule fiscal manquant</span>}
+                {org.contact.legal_name !== organizationName(org) && <>{org.contact.legal_name} · </>}
+                {org.contact.tax_id ? `MF : ${org.contact.tax_id}` : <span className="text-amber-700">Matricule fiscal manquant</span>}
               </div>
             </div>
             <Button variant="outline" onClick={() => router.push(`/dashboard/organizations/${org.id}/edit`)}>

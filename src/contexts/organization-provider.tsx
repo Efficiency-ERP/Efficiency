@@ -2,10 +2,10 @@
 
 import React, { useMemo, useState } from "react"
 import { OrganizationContext, type OrganizationSelection } from "./organization-context"
-import type { Organization } from "@/types/database"
+import type { OrganizationWithContact } from "@/types/database"
 import { organizationName } from "@/lib/labels"
 
-export function OrganizationProvider({ children, organizations }: { children: React.ReactNode; organizations: Organization[] }) {
+export function OrganizationProvider({ children, organizations }: { children: React.ReactNode; organizations: OrganizationWithContact[] }) {
   const [selectedOrgId, setSelectedOrgId] = useState<string>("all")
 
   const selectedOrgName = useMemo(() => {

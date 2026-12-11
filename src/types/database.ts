@@ -17,6 +17,8 @@ export type Log = Row<"logs">
 export type Currency = Row<"currencies">
 
 export type Contact = Row<"contacts">
+// A company with its own contact (its identity: name, ids, address, phone, email).
+export type OrganizationWithContact = Organization & { contact: Contact }
 export type ContactRole = Row<"contact_roles">
 export type ContactTerms = Row<"contact_terms">
 

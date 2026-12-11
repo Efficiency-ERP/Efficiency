@@ -1,7 +1,8 @@
 import { createClient } from "@/lib/supabase/client"
 import type {
-  Contact, ContactRoleName, ContactTerms, Insert, Organization, Update,
+  Contact, ContactRoleName, ContactTerms, Insert, Organization, OrganizationWithContact, Update,
 } from "@/types/database"
+import { organizationName } from "@/lib/labels"
 
 // A contact belongs to the whole group (tenant); its roles say what it is
 // (customer, supplier, ...); its terms are set per company.
@@ -183,15 +184,17 @@ export async function getOrganization(id: string): Promise<Organization | null> 
   return data
 }
 
-export async function getOrganizations(): Promise<Organization[]> {
+// Each company carries its contact (its identity); ordered by name here
+// because the name lives on the contact.
+export async function getOrganizations(): Promise<OrganizationWithContact[]> {
   const supabase = createClient()
   const { data, error } = await supabase
     .from("organizations")
-    .select("*")
-    .order("legal_name")
+    .select("*, contact:contacts!organizations_contact_id_fkey(*)")
 
   if (error) throw error
-  return data || []
+  return ((data || []) as OrganizationWithContact[]).sort((a, b) =>
+    organizationName(a).localeCompare(organizationName(b)))
 }
 
 // Adding a company comes in a later slice (the add screen is hidden until

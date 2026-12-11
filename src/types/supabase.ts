@@ -606,7 +606,6 @@ export type Database = {
           display_name: string
           email: string | null
           id: string
-          internal_organization_id: string | null
           legal_name: string
           phone: string | null
           registry_id: string | null
@@ -627,7 +626,6 @@ export type Database = {
           display_name: string
           email?: string | null
           id?: string
-          internal_organization_id?: string | null
           legal_name: string
           phone?: string | null
           registry_id?: string | null
@@ -647,7 +645,6 @@ export type Database = {
           display_name?: string
           email?: string | null
           id?: string
-          internal_organization_id?: string | null
           legal_name?: string
           phone?: string | null
           registry_id?: string | null
@@ -662,20 +659,6 @@ export type Database = {
             columns: ["created_by"]
             isOneToOne: false
             referencedRelation: "users"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "contacts_internal_organization_id_fkey"
-            columns: ["internal_organization_id"]
-            isOneToOne: false
-            referencedRelation: "organization_articles"
-            referencedColumns: ["viewing_organization_id"]
-          },
-          {
-            foreignKeyName: "contacts_internal_organization_id_fkey"
-            columns: ["internal_organization_id"]
-            isOneToOne: false
-            referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
           {
@@ -948,77 +931,59 @@ export type Database = {
       organizations: {
         Row: {
           active: boolean
-          address: string | null
           base_currency: string
+          contact_id: string
           convention: string
           created_at: string
           created_by: string | null
-          email: string | null
           exchange_rate_rule: string
           fiscal_year_start: number
           id: string
           legal_form: string | null
-          legal_name: string
           logo_attachment_id: string | null
-          phone: string | null
-          registry_id: string | null
           settings: NonNullable<Json>
           stamp_duty: boolean
           start_date: string
-          tax_id: string | null
           tenant_id: string
-          trade_name: string | null
           updated_at: string
           vat_status: string
         }
         ComputedFields: never
         Insert: {
           active?: boolean
-          address?: string | null
           base_currency?: string
+          contact_id: string
           convention?: string
           created_at?: string
           created_by?: string | null
-          email?: string | null
           exchange_rate_rule?: string
           fiscal_year_start?: number
           id?: string
           legal_form?: string | null
-          legal_name: string
           logo_attachment_id?: string | null
-          phone?: string | null
-          registry_id?: string | null
           settings?: NonNullable<Json>
           stamp_duty?: boolean
           start_date?: string
-          tax_id?: string | null
           tenant_id: string
-          trade_name?: string | null
           updated_at?: string
           vat_status?: string
         }
         Update: {
           active?: boolean
-          address?: string | null
           base_currency?: string
+          contact_id?: string
           convention?: string
           created_at?: string
           created_by?: string | null
-          email?: string | null
           exchange_rate_rule?: string
           fiscal_year_start?: number
           id?: string
           legal_form?: string | null
-          legal_name?: string
           logo_attachment_id?: string | null
-          phone?: string | null
-          registry_id?: string | null
           settings?: NonNullable<Json>
           stamp_duty?: boolean
           start_date?: string
-          tax_id?: string | null
           tenant_id?: string
-          trade_name?: string | null
           updated_at?: string
           vat_status?: string
         }
@@ -1029,6 +994,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "currencies"
             referencedColumns: ["code"]
+          },
+          {
+            foreignKeyName: "organizations_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: true
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "organizations_created_by_fkey"

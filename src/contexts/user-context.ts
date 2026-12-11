@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Language, Organization, Role } from '@/types/database'
+import type { Language, OrganizationWithContact, Role } from '@/types/database'
 import { isLegacyRoute } from '@/lib/v1-scope'
 
 // role is the user's role on the whole group (tenant), when they have one.
@@ -14,16 +14,16 @@ export type OrganizationRoles = Record<string, Role>
 
 export type UserContextType = {
   user: AppUser
-  organizations: Organization[]
+  organizations: OrganizationWithContact[]
   tenants: TenantMembership[]
   roles: OrganizationRoles
   loading: boolean
   updateUser: (patch: Partial<AppUser>) => Promise<void>
   // Makes a newly created organization (and, at onboarding, its new group)
   // visible at once, without waiting for the next full load.
-  addOrganization: (organization: Organization, tenant?: TenantMembership) => void
+  addOrganization: (organization: OrganizationWithContact, tenant?: TenantMembership) => void
   // Keeps the switcher and other screens in step after a company is edited.
-  updateOrganization: (organization: Organization) => void
+  updateOrganization: (organization: OrganizationWithContact) => void
 }
 
 // An admin may add an organization to their group. Someone with no group yet
