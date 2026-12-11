@@ -1,6 +1,7 @@
 -- =====================================================================
 -- V1 · 002 CONTACTS
--- contacts (tenant level), contact_roles, contact_terms (per company).
+-- contacts (tenant level), contact_roles, contact_terms (per company),
+-- and organizations.contact_id: each company's identity is its contact.
 -- Source: V1 model, Schema tab, "Shared".
 -- =====================================================================
 
@@ -22,11 +23,50 @@ create table public.contacts (
   email                     text,
   contact_persons           jsonb not null default '[]'::jsonb,  -- [{name, role, phone, email}]
   bank_details              jsonb not null default '[]'::jsonb,  -- [{bank, iban}]
-  internal_organization_id  uuid references public.organizations(id) on delete set null,  -- unused in v1
   active                    bool not null default true
 );
 create index on public.contacts (tenant_id);
 create unique index contacts_tax_id_per_tenant on public.contacts (tenant_id, tax_id) where tax_id is not null;
+
+-- ---------------------------------------------------------------------
+-- A company's identity is its contact. Contacts belong to the group, so
+-- sister companies see each other as contacts (sales between them need
+-- nothing more). Only the company's admins may edit that contact, and it
+-- stays active while the company exists.
+-- ---------------------------------------------------------------------
+alter table public.organizations
+  add column contact_id uuid not null unique references public.contacts(id) on delete restrict;
+
+create or replace function private.organizations_contact_same_tenant()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if (select tenant_id from public.contacts where id = new.contact_id) is distinct from new.tenant_id then
+    raise exception 'organizations: contact is not in the company''s tenant';
+  end if;
+  return new;
+end $$;
+create trigger contact_same_tenant before insert or update of contact_id, tenant_id on public.organizations
+  for each row execute function private.organizations_contact_same_tenant();
+
+create or replace function private.contacts_keep_company_active()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if not new.active and exists (select 1 from public.organizations where contact_id = new.id) then
+    raise exception 'contacts: a company''s own contact cannot be deactivated';
+  end if;
+  return new;
+end $$;
+create trigger keep_company_active before update of active on public.contacts
+  for each row execute function private.contacts_keep_company_active();
+
+-- Contacts of the user's group companies where the user is not admin.
+create or replace function private.locked_company_contact_ids()
+returns setof uuid language sql stable security definer set search_path = '' as $$
+  select o.contact_id from public.organizations o
+   where o.tenant_id in (select private.user_tenant_ids())
+     and o.id not in (select private.admin_org_ids())
+$$;
+grant execute on function private.locked_company_contact_ids() to authenticated;
 
 create table public.contact_roles (
   id          uuid primary key default gen_random_uuid(),
@@ -85,17 +125,26 @@ create trigger log after insert or update or delete on public.contact_roles for 
 create trigger log after insert or update or delete on public.contact_terms for each row execute function private.log_change();
 
 -- ---------------------------------------------------------------------
--- RLS: any member of the tenant reads and edits contacts; terms follow
--- the company. Deleting is allowed while nothing refers to the contact
--- (later tables will restrict); the screens offer deactivation.
+-- RLS: any member of the tenant reads and edits contacts, except a
+-- company's own contact, which only that company's admins change; terms
+-- follow the company. Deleting is allowed while nothing refers to the
+-- contact (later tables will restrict); the screens offer deactivation.
 -- ---------------------------------------------------------------------
 alter table public.contacts      enable row level security;
 alter table public.contact_roles enable row level security;
 alter table public.contact_terms enable row level security;
 
-create policy member_all on public.contacts for all to authenticated
-  using (tenant_id in (select private.user_tenant_ids()))
+create policy read_member on public.contacts for select to authenticated
+  using (tenant_id in (select private.user_tenant_ids()));
+create policy insert_member on public.contacts for insert to authenticated
   with check (tenant_id in (select private.user_tenant_ids()));
+create policy update_member on public.contacts for update to authenticated
+  using (tenant_id in (select private.user_tenant_ids())
+         and id not in (select private.locked_company_contact_ids()))
+  with check (tenant_id in (select private.user_tenant_ids()));
+create policy delete_member on public.contacts for delete to authenticated
+  using (tenant_id in (select private.user_tenant_ids())
+         and id not in (select private.locked_company_contact_ids()));
 
 create policy member_all on public.contact_roles for all to authenticated
   using (contact_id in (select id from public.contacts))

@@ -26,7 +26,7 @@ grant usage on schema private to authenticated, service_role;
 
 -- updated_at on every table
 create or replace function private.touch_updated_at()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = '' as $$
 begin
   new.updated_at := now();
   return new;
@@ -92,6 +92,9 @@ create table public.tenants (
 
 -- ---------------------------------------------------------------------
 -- organizations (companies)
+-- A company's identity (name, tax and registry ids, address, phone,
+-- email, bank details) lives on its own contact: contact_id is added in
+-- 002 with the contacts table. The company keeps what is its own.
 -- ---------------------------------------------------------------------
 create table public.organizations (
   id                  uuid primary key default gen_random_uuid(),
@@ -99,14 +102,7 @@ create table public.organizations (
   created_by          uuid references public.users(id) default auth.uid(),
   updated_at          timestamptz not null default now(),
   tenant_id           uuid not null references public.tenants(id) on delete restrict,
-  legal_name          text not null,
-  trade_name          text,
-  tax_id              text,                        -- matricule fiscal
-  registry_id         text,                        -- RNE
   legal_form          text,
-  address             text,
-  phone               text,
-  email               text,
   logo_attachment_id  uuid,                        -- FK added with attachments (documents slice)
   convention          text not null default 'TN',
   base_currency       text not null default 'TND' references public.currencies(code),
@@ -243,6 +239,13 @@ returns setof uuid language sql stable security definer set search_path = '' as 
    where m.user_id = auth.uid() and m.organization_id is null and m.role = 'admin'
 $$;
 
+-- People who share a tenant with the user (to show their names).
+create or replace function private.tenant_mate_ids()
+returns setof uuid language sql stable security definer set search_path = '' as $$
+  select distinct m.user_id from public.memberships m
+   where m.tenant_id in (select private.user_tenant_ids())
+$$;
+
 grant execute on all functions in schema private to authenticated;
 
 -- ---------------------------------------------------------------------
@@ -367,8 +370,7 @@ create policy read on public.role_permissions for select to authenticated using 
 -- users: yourself and the people you share a tenant with; edit yourself.
 create policy read on public.users for select to authenticated using (
   id = (select auth.uid())
-  or id in (select m.user_id from public.memberships m
-             where m.tenant_id in (select private.user_tenant_ids())));
+  or id in (select private.tenant_mate_ids()));
 create policy update_self on public.users for update to authenticated
   using (id = (select auth.uid())) with check (id = (select auth.uid()));
 

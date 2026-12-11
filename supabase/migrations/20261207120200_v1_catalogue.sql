@@ -1,6 +1,6 @@
 -- =====================================================================
 -- V1 · 003 CATALOGUE
--- units, taxes, article_families, articles, article_taxes,
+-- units, taxes, article_categories, article_families, articles, article_taxes,
 -- article_packagings, article_barcodes, price_lists, price_list_items,
 -- and the organization_articles view the screens read.
 -- Source: V1 model, Schema tab, "Configuration" and "Catalogue".
@@ -80,6 +80,44 @@ insert into public.taxes (code, kind, method, rate, fixed_amount, applies_to, co
   ('TN-TIMBRE',   'stamp_duty', 'fixed',   null, 1.000, 'sales', false, 90, null,      '{"en":"Stamp duty (provisional)","fr":"Droit de timbre (fictif)","ar":"معلوم الطابع الجبائي"}');
 
 -- ---------------------------------------------------------------------
+-- article_categories (catégorie comptable; empty tenant_id = global row
+-- of a convention, read-only; a group adds its own)
+-- Four account numbers, each optional, resolved in each company's chart
+-- (the same pattern as taxes). The article may override any of them.
+-- Behaviours do not come from the category:
+--   · returnable = deposit_amount is set (ownership only with it);
+--   · recipe     = a recipe exists (recipes.mode, production slice);
+--   · stock      = a per-company stock record exists (stock slice).
+-- ---------------------------------------------------------------------
+create table public.article_categories (
+  id                        uuid primary key default gen_random_uuid(),
+  created_at                timestamptz not null default now(),
+  created_by                uuid references public.users(id) default auth.uid(),
+  updated_at                timestamptz not null default now(),
+  tenant_id                 uuid references public.tenants(id) on delete cascade,
+  conventions               text[] not null default '{TN}',
+  code                      text not null,
+  labels                    jsonb not null default '{}'::jsonb,
+  sales_account_number      text,
+  purchases_account_number  text,
+  stock_account_number      text,
+  variation_account_number  text,
+  active                    bool not null default true,
+  unique nulls not distinct (tenant_id, code)
+);
+create index on public.article_categories (tenant_id);
+
+-- TN seed (account numbers to be confirmed by the cofounder: data, not structure).
+insert into public.article_categories
+  (code, labels, sales_account_number, purchases_account_number, stock_account_number, variation_account_number) values
+  ('merchandise',      '{"en":"Merchandise","fr":"Marchandise","ar":"بضائع"}',                 '707',  '607',  '37',  '6037'),
+  ('raw_material',     '{"en":"Raw material","fr":"Matière première","ar":"مواد أولية"}',       null,   '601',  '31',  '6031'),
+  ('finished_product', '{"en":"Finished product","fr":"Produit fini","ar":"منتج تام"}',         '701',  null,   '35',  '713'),
+  ('service',          '{"en":"Service","fr":"Service","ar":"خدمة"}',                            '706',  '604',  null,  null),
+  ('expense',          '{"en":"Expense","fr":"Charge","ar":"أعباء"}',                            null,   null,   null,  null),
+  ('returnable',       '{"en":"Returnable packaging","fr":"Emballage consigné","ar":"تغليف مسترجع"}', '4196', '4096', '326', null);
+
+-- ---------------------------------------------------------------------
 -- article_families (tree, per tenant)
 -- ---------------------------------------------------------------------
 create table public.article_families (
@@ -116,34 +154,38 @@ create table public.articles (
   code                    text not null,
   name                    text not null,
   labels                  jsonb not null default '{}'::jsonb,
-  nature                  text not null check (nature in
-                            ('merchandise','raw_material','finished_product','service','expense_item','returnable')),
+  category_id             uuid not null references public.article_categories(id) on delete restrict,
   family_id               uuid references public.article_families(id) on delete set null,
   base_unit_id            uuid not null references public.units(id),
-  expense_account_number  text,
+  -- overrides of the category's accounts (empty = the category's)
+  sales_account_number     text,
+  purchases_account_number text,
+  stock_account_number     text,
+  variation_account_number text,
   ownership               text check (ownership in ('own','supplier')),
-  deposit_amount          public.money3,
-  recipe_mode             text not null default 'none' check (recipe_mode in ('none','on_sale','to_stock')),
-  markup_percent          public.pct4,
+  deposit_amount          public.money3,                -- set = returnable (consigné)
   active                  bool not null default true,
-  check (ownership is null or nature = 'returnable'),
-  check (expense_account_number is null or nature = 'expense_item'),
-  check (recipe_mode = 'none' or nature = 'finished_product')
+  constraint articles_ownership_needs_deposit check (ownership is null or deposit_amount is not null)
 );
 create index on public.articles (tenant_id);
 create index on public.articles (organization_id);
 create index on public.articles (family_id);
+create index on public.articles (category_id);
 -- Code unique among shared articles of a tenant, and among one company's own.
 create unique index articles_code_shared  on public.articles (tenant_id, code) where organization_id is null;
 create unique index articles_code_company on public.articles (organization_id, code) where organization_id is not null;
 
--- An article's company (if any) must be in its tenant.
+-- An article's company and category (if a group one) must be in its tenant.
 create or replace function private.articles_same_tenant()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if new.organization_id is not null and
      (select tenant_id from public.organizations where id = new.organization_id) is distinct from new.tenant_id then
     raise exception 'articles: company is not in the article''s tenant';
+  end if;
+  if (select tenant_id from public.article_categories where id = new.category_id) is distinct from null and
+     (select tenant_id from public.article_categories where id = new.category_id) is distinct from new.tenant_id then
+    raise exception 'articles: category is not in the article''s tenant';
   end if;
   return new;
 end $$;
@@ -256,6 +298,7 @@ select o.id as viewing_organization_id,
 -- Triggers
 -- ---------------------------------------------------------------------
 create trigger touch before update on public.units              for each row execute function private.touch_updated_at();
+create trigger touch before update on public.article_categories for each row execute function private.touch_updated_at();
 create trigger touch before update on public.taxes              for each row execute function private.touch_updated_at();
 create trigger touch before update on public.article_families   for each row execute function private.touch_updated_at();
 create trigger touch before update on public.articles           for each row execute function private.touch_updated_at();
@@ -276,6 +319,7 @@ create trigger log after insert or update or delete on public.price_list_items  
 -- RLS
 -- ---------------------------------------------------------------------
 alter table public.units              enable row level security;
+alter table public.article_categories enable row level security;
 alter table public.taxes              enable row level security;
 alter table public.article_families   enable row level security;
 alter table public.articles           enable row level security;
@@ -289,6 +333,12 @@ alter table public.price_list_items   enable row level security;
 create policy read on public.units for select to authenticated
   using (tenant_id is null or tenant_id in (select private.user_tenant_ids()));
 create policy write_member on public.units for all to authenticated
+  using (tenant_id in (select private.user_tenant_ids()))
+  with check (tenant_id in (select private.user_tenant_ids()));
+
+create policy read on public.article_categories for select to authenticated
+  using (tenant_id is null or tenant_id in (select private.user_tenant_ids()));
+create policy write_member on public.article_categories for all to authenticated
   using (tenant_id in (select private.user_tenant_ids()))
   with check (tenant_id in (select private.user_tenant_ids()));
 
