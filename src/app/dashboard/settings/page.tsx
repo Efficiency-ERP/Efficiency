@@ -3,7 +3,6 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useUser } from "@/contexts/user-context"
-import { useActionLog } from "@/hooks/use-action-log"
 import { useNavigation } from "@/contexts/navigation-context"
 import { useSidebarPrefs } from "@/contexts/sidebar-prefs-context"
 import { applySidebarOrder } from "@/hooks/use-sidebar-prefs"
@@ -12,14 +11,15 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { ROLE_LABELS, organizationName } from "@/lib/labels"
 import { ChevronUp, ChevronDown } from "lucide-react"
 
 export default function SettingsPage() {
-  const { user, organizations, updateUser, loading } = useUser()
-  const logAction = useActionLog("settings")
+  const { user, organizations, roles, updateUser, loading } = useUser()
   const { navigationItems } = useNavigation()
   const { prefs, loaded: sidebarPrefsLoaded, toggleHidden, move, reset: resetSidebarPrefs } = useSidebarPrefs()
   const [userName, setUserName] = useState(user.name)
+  const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
 
@@ -32,8 +32,14 @@ export default function SettingsPage() {
 
   const handleSaveProfile = async () => {
     setSaving(true)
-    await updateUser({ name: userName })
-    await logAction(`Updated profile name to "${userName}"`, user.id)
+    setError(null)
+    try {
+      await updateUser({ name: userName })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Échec de l'enregistrement")
+      setSaving(false)
+      return
+    }
     setSaving(false)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
@@ -42,6 +48,7 @@ export default function SettingsPage() {
   return (
     <div className="max-w-2xl space-y-6">
       <h1 className="text-2xl font-bold">Paramètres</h1>
+      {error && <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
       {saved && <div className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-700">Enregistré avec succès</div>}
       <Card>
         <CardHeader><CardTitle>Paramètres du profil</CardTitle></CardHeader>
@@ -101,12 +108,14 @@ export default function SettingsPage() {
             <ul className="space-y-2">
               {organizations.map((org) => (
                 <li key={org.id} className="flex items-center justify-between gap-2 text-sm">
-                  <span>{org.name}</span>
+                  <span>{organizationName(org)}</span>
                   <div className="flex items-center gap-2">
-                    <Badge variant="secondary">{org.id.slice(0, 8)}...</Badge>
-                    <Button variant="outline" size="sm" asChild>
-                      <Link href={`/dashboard/organizations/${org.id}/edit`}>Modifier</Link>
-                    </Button>
+                    <Badge variant="secondary">{ROLE_LABELS[roles[org.id] ?? "none"]}</Badge>
+                    {roles[org.id] === "admin" && (
+                      <Button variant="outline" size="sm" asChild>
+                        <Link href={`/dashboard/organizations/${org.id}/edit`}>Modifier</Link>
+                      </Button>
+                    )}
                   </div>
                 </li>
               ))}

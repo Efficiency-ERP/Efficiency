@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { use, useState, useEffect } from "react"
@@ -12,7 +13,7 @@ import { getQuote, getQuoteLines, getInvoiceBySourceQuote, getDeliveriesBySource
 import { isSelfIssued } from "@/lib/documents/print-config"
 import type { ConsignmentCharge } from "@/lib/supabase/invoices"
 import { quoteStatusLabel } from "@/lib/documents/status-labels"
-import type { Invoice, Quote, QuoteLine, Delivery, InvoiceTotals, TaxCharge } from "@/types/database"
+import type { Invoice, Quote, QuoteLine, Delivery, InvoiceTotals, TaxCharge } from "@/types/legacy-database"
 
 export default function QuoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)

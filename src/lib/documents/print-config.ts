@@ -1,4 +1,5 @@
-import type { DocumentFlow, InvoiceType } from "@/types/database"
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
+import type { DocumentFlow, InvoiceType } from "@/types/legacy-database"
 
 // Issues live in their own table (stock-only, never financial), so the
 // printable set is the four document kinds plus "issue".

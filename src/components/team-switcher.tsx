@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { useContactsStore } from "@/contexts/contacts-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { canAddOrganization, useUser } from "@/contexts/user-context"
+import { organizationName } from "@/lib/labels"
 
 import {
   DropdownMenu,
@@ -43,7 +44,7 @@ export function TeamSwitcher() {
 
   const items: OrganizationItem[] = React.useMemo(() => {
     const base: OrganizationItem[] = [{ id: "all", name: "Toutes les organisations", icon: Eye, type: "view" }]
-    const orgs = organizations.map((o) => ({ id: o.id, name: o.name, icon: Building2, type: "organization" as const }))
+    const orgs = organizations.map((o) => ({ id: o.id, name: organizationName(o), icon: Building2, type: "organization" as const }))
     return [...base, ...orgs]
   }, [organizations])
 
@@ -79,7 +80,7 @@ export function TeamSwitcher() {
             sideOffset={4}
           >
             <DropdownMenuLabel className="text-muted-foreground text-xs">
-              Sélecteur d'organisation
+              Sélecteur d&apos;organisation
             </DropdownMenuLabel>
             {items.map((organization, index) => (
               <DropdownMenuItem

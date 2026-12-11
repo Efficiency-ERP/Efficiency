@@ -1,5 +1,6 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 import { createClient } from "@/lib/supabase/client"
-import type { Article, DocumentFlow, InvoiceType, IssueDirection, StockMovement } from "@/types/database"
+import type { Article, DocumentFlow, InvoiceType, IssueDirection, StockMovement } from "@/types/legacy-database"
 
 export async function getStockMovements(organizationId?: string): Promise<StockMovement[]> {
   const supabase = createClient()

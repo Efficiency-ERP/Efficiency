@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 import { createClient } from "@/lib/supabase/client"
 import { applyStockMovements, invoiceStockSign, issueStockSign } from "@/lib/supabase/stock"
 import { castJson } from "@/lib/utils"
@@ -5,7 +6,7 @@ import type {
   Article, Invoice, InvoiceType, InvoiceDirection, InvoiceLine, ConsignmentLine, ConsignmentBalance,
   ConsignmentPackaging, Consignment, Delivery, DeliveryLine, Order, OrderLine, OrderType, Issue, IssueLine,
   Quote, QuoteLine, QuoteStatus, DocumentStatus, TaxCharge, DocumentCharge, InvoiceTotals, DocumentAttributes, CounterpartyKind, PaymentMethod, Json,
-} from "@/types/database"
+} from "@/types/legacy-database"
 
 // ============================================
 // DOCUMENT NUMBERING

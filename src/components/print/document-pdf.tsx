@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer"
 import { formatTND, paymentMethodLabel } from "@/lib/utils"
 import { amountInWordsTND } from "@/lib/documents/amount-in-words"

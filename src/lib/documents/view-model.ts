@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 import { castJson } from "@/lib/utils"
 import type {
   BankDetails,
@@ -12,7 +13,7 @@ import type {
   Organization,
   PaymentMethod,
   TaxCharge,
-} from "@/types/database"
+} from "@/types/legacy-database"
 import type { PrintableKind } from "./print-config"
 
 // The presentation-agnostic shape a printed document is built from. Everything

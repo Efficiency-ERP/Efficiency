@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { use, useState, useEffect } from "react"
@@ -10,7 +11,7 @@ import { getOrder, getOrderLines, getInvoiceBySourceOrder } from "@/lib/supabase
 import { isSelfIssued } from "@/lib/documents/print-config"
 import { orderStatusLabel } from "@/lib/documents/status-labels"
 import { DocumentAttachments } from "@/components/document-attachments"
-import type { Invoice, Order, OrderLine } from "@/types/database"
+import type { Invoice, Order, OrderLine } from "@/types/legacy-database"
 
 export default function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)

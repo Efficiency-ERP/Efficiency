@@ -1,10 +1,11 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import type { TaxCharge, TaxBase } from "@/types/database"
+import type { TaxCharge, TaxBase } from "@/types/legacy-database"
 
 export function newTaxCharge(): TaxCharge {
   return { id: crypto.randomUUID(), label: "", rate: 0, base: "ht" }
