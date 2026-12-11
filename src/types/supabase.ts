@@ -345,14 +345,13 @@ export type Database = {
           code: string
           created_at: string
           created_by: string | null
-          deposit_amount: number | null
           family_id: string | null
           id: string
           labels: NonNullable<Json>
           name: string
           organization_id: string | null
-          ownership: string | null
           purchases_account_number: string | null
+          returnable: boolean
           sales_account_number: string | null
           stock_account_number: string | null
           tenant_id: string
@@ -367,14 +366,13 @@ export type Database = {
           code: string
           created_at?: string
           created_by?: string | null
-          deposit_amount?: number | null
           family_id?: string | null
           id?: string
           labels?: NonNullable<Json>
           name: string
           organization_id?: string | null
-          ownership?: string | null
           purchases_account_number?: string | null
+          returnable?: boolean
           sales_account_number?: string | null
           stock_account_number?: string | null
           tenant_id: string
@@ -388,14 +386,13 @@ export type Database = {
           code?: string
           created_at?: string
           created_by?: string | null
-          deposit_amount?: number | null
           family_id?: string | null
           id?: string
           labels?: NonNullable<Json>
           name?: string
           organization_id?: string | null
-          ownership?: string | null
           purchases_account_number?: string | null
+          returnable?: boolean
           sales_account_number?: string | null
           stock_account_number?: string | null
           tenant_id?: string
@@ -1436,14 +1433,13 @@ export type Database = {
           created_at: string | null
           created_by: string | null
           default_price: number | null
-          deposit_amount: number | null
           family_id: string | null
           id: string | null
           labels: Json | null
           name: string | null
           organization_id: string | null
-          ownership: string | null
           purchases_account_number: string | null
+          returnable: boolean | null
           sales_account_number: string | null
           stock_account_number: string | null
           tenant_id: string | null

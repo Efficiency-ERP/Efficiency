@@ -27,8 +27,6 @@ export type ArticleFormState = {
   scope: string                 // SHARED or a company id
   taxes: ArticleTaxRef[]
   consigned: boolean            // a deposit is charged on this article
-  ownership: string             // consigned only: own / supplier
-  deposit_amount: string        // consigned only
   accounts: AccountOverrides    // empty = the category's account
 }
 
@@ -49,7 +47,7 @@ export function emptyArticleForm(opts: { unitId?: string; scope?: string; taxes?
   return {
     code: "", name: "", category_id: "", family_id: NONE,
     base_unit_id: opts.unitId ?? "", scope: opts.scope ?? SHARED, taxes: opts.taxes ?? [],
-    consigned: false, ownership: "own", deposit_amount: "", accounts: emptyAccounts(),
+    consigned: false, accounts: emptyAccounts(),
   }
 }
 
@@ -62,9 +60,7 @@ export function articleToForm(a: ArticleWithTaxes): ArticleFormState {
     base_unit_id: a.base_unit_id,
     scope: a.organization_id ?? SHARED,
     taxes: a.taxes,
-    consigned: a.deposit_amount != null,
-    ownership: a.ownership ?? "own",
-    deposit_amount: a.deposit_amount?.toString() ?? "",
+    consigned: a.returnable,
     accounts: {
       sales_account_number: a.sales_account_number ?? "",
       purchases_account_number: a.purchases_account_number ?? "",
@@ -74,12 +70,10 @@ export function articleToForm(a: ArticleWithTaxes): ArticleFormState {
   }
 }
 
-const num = (s: string) => (s.trim() === "" ? null : Number(s.replace(",", ".")))
-
 const text = (s: string) => (s.trim() === "" ? null : s.trim())
 
-// The columns to save. The deposit fields are cleared when the article is
-// not consigned (the database checks: no ownership without a deposit).
+// The columns to save. A consigned article is `returnable`; its deposit amount
+// is its price in the price lists.
 export function formToArticle(f: ArticleFormState): Omit<Insert<"articles">, "tenant_id"> {
   return {
     code: f.code.trim(),
@@ -88,8 +82,7 @@ export function formToArticle(f: ArticleFormState): Omit<Insert<"articles">, "te
     family_id: f.family_id === NONE ? null : f.family_id,
     base_unit_id: f.base_unit_id,
     organization_id: f.scope === SHARED ? null : f.scope,
-    ownership: f.consigned ? f.ownership : null,
-    deposit_amount: f.consigned ? num(f.deposit_amount) : null,
+    returnable: f.consigned,
     sales_account_number: text(f.accounts.sales_account_number),
     purchases_account_number: text(f.accounts.purchases_account_number),
     stock_account_number: text(f.accounts.stock_account_number),
@@ -102,7 +95,6 @@ export function validateArticleForm(f: ArticleFormState): string | null {
   if (!f.name.trim()) return "La désignation est requise"
   if (!f.base_unit_id) return "L'unité est requise"
   if (!f.category_id) return "La catégorie comptable est requise"
-  if (f.consigned && num(f.deposit_amount) == null) return "Le montant de la consigne est requis"
   return null
 }
 
@@ -310,24 +302,9 @@ export function ArticleFormFields({ form, setForm, tenantId }: {
             <input type="checkbox" className="h-4 w-4 accent-primary" checked={form.consigned} onChange={(e) => set("consigned", e.target.checked)} />
             Article consigné (le client paie une consigne, remboursée au retour)
           </label>
-          {form.consigned && (
-            <div className="grid grid-cols-2 gap-4">
-              <div className="grid gap-2">
-                <Label>Montant de la consigne (DT) *</Label>
-                <Input inputMode="decimal" value={form.deposit_amount} onChange={(e) => set("deposit_amount", e.target.value)} />
-              </div>
-              <div className="grid gap-2">
-                <Label>Propriété</Label>
-                <Select value={form.ownership} onValueChange={(v) => set("ownership", v)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="own">À nous</SelectItem>
-                    <SelectItem value="supplier">Au fournisseur</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          )}
+          <p className="text-xs text-muted-foreground">
+            Le montant de la consigne est le prix de l&apos;article dans les tarifs. Liez-le à un produit depuis le conditionnement de ce produit.
+          </p>
         </CardContent>
       </Card>
 

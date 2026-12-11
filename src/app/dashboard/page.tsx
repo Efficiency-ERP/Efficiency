@@ -24,6 +24,7 @@ export default function DashboardHome() {
   const { selectedOrgId, selectedOrgName } = useOrganizationSelection()
   const [priceLists, setPriceLists] = useState<PriceList[]>([])
   const [unpriced, setUnpriced] = useState<Record<string, number>>({})
+  const [noDeposit, setNoDeposit] = useState<Record<string, number>>({})
 
   const companies = useMemo(
     () => organizations.filter((o) => selectedOrgId === "all" || o.id === selectedOrgId),
@@ -36,12 +37,16 @@ export default function DashboardHome() {
       try {
         const lists = await getPriceLists()
         const counts: Record<string, number> = {}
+        const deposits: Record<string, number> = {}
         for (const o of companies) {
           const prices = await getDefaultPrices(o.id)
+          // Consigned articles get their own warning (their price is the deposit).
           counts[o.id] = articles.filter((a) =>
-            a.active && (a.organization_id === null || a.organization_id === o.id) && !prices.has(a.id)).length
+            a.active && !a.returnable && (a.organization_id === null || a.organization_id === o.id) && !prices.has(a.id)).length
+          deposits[o.id] = articles.filter((a) =>
+            a.active && a.returnable && (a.organization_id === null || a.organization_id === o.id) && !prices.has(a.id)).length
         }
-        if (!cancelled) { setPriceLists(lists); setUnpriced(counts) }
+        if (!cancelled) { setPriceLists(lists); setUnpriced(counts); setNoDeposit(deposits) }
       } catch (err) {
         console.error("Failed to load prices:", err)
       }
@@ -66,6 +71,9 @@ export default function DashboardHome() {
     } else if (unpriced[o.id]) {
       const list = lists.find((l) => l.is_default)!
       warnings.push({ key: `np-${o.id}`, text: `${name} : ${unpriced[o.id]} article(s) sans prix dans « ${list.name} »`, href: `/dashboard/price-lists/${list.id}`, action: "Saisir les prix" })
+    }
+    if (noDeposit[o.id]) {
+      warnings.push({ key: `dep-${o.id}`, text: `${name} : consigne sans montant pour ${noDeposit[o.id]} article(s)`, href: "/dashboard/price-lists", action: "Ajouter un prix" })
     }
   }
   const noTaxId = activeContacts.filter((c) =>

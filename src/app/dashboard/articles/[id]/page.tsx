@@ -1,6 +1,6 @@
 "use client"
 
-import { use } from "react"
+import { use, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useArticlesStore } from "@/contexts/articles-store"
 import { useUser } from "@/contexts/user-context"
@@ -9,7 +9,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ArticlePackagingCard } from "@/components/article-packaging-card"
 import { ArticlePricesCard } from "@/components/article-prices-card"
-import { formatAmount, frLabel, organizationName } from "@/lib/labels"
+import { frLabel, organizationName } from "@/lib/labels"
+import { getDefaultPrices } from "@/lib/supabase/articles"
 import { ACCOUNT_SLOTS, effectiveAccount } from "@/components/article-form"
 
 export default function ArticleSummaryPage({ params }: { params: Promise<{ id: string }> }) {
@@ -18,6 +19,19 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
   const { articles, units, taxes, families, categories, loading } = useArticlesStore()
   const { organizations } = useUser()
   const article = articles.find((a) => a.id === id)
+  const [noDepositPrice, setNoDepositPrice] = useState<string[]>([])  // company ids
+
+  const returnable = article?.returnable ?? false
+  const articleOrgId = article?.organization_id ?? null
+  useEffect(() => {
+    if (!returnable) return
+    let cancelled = false
+    const visible = organizations.filter((o) => articleOrgId === null || articleOrgId === o.id)
+    Promise.all(visible.map(async (o) => ((await getDefaultPrices(o.id)).has(id) ? null : o.id)))
+      .then((res) => { if (!cancelled) setNoDepositPrice(res.filter((x): x is string => x !== null)) })
+      .catch(() => { if (!cancelled) setNoDepositPrice([]) })
+    return () => { cancelled = true }
+  }, [returnable, articleOrgId, organizations, id])
 
   if (loading) return <div className="text-muted-foreground">Chargement...</div>
   if (!article) return (
@@ -53,6 +67,7 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
             {article.organization_id
               ? <Badge variant="secondary">Seulement {organizationName(organizations.find((o) => o.id === article.organization_id))}</Badge>
               : <Badge variant="secondary">Toutes les sociétés</Badge>}
+            {article.returnable && <Badge variant="outline">Consigné</Badge>}
             {!article.active && <Badge variant="destructive">Désactivé</Badge>}
           </div>
         </div>
@@ -66,7 +81,14 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
         </div>
       )}
 
-      {salesTaxes.length === 0 && category?.code !== "expense" && (
+      {article.returnable && organizations.filter((o) => noDepositPrice.includes(o.id)).map((o) => (
+        <div key={o.id} className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+          <span>{organizationName(o)} : consigne sans montant (aucun prix dans le tarif par défaut).</span>
+          <Button size="sm" variant="outline" onClick={() => router.push("/dashboard/price-lists")}>Ajouter un prix</Button>
+        </div>
+      ))}
+
+      {salesTaxes.length === 0 && !article.returnable && category?.code !== "expense" && (
         <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
           <span>Aucune taxe à la vente : vérifiez si la TVA s&apos;applique.</span>
           <Button size="sm" variant="outline" onClick={() => router.push(`/dashboard/articles/${id}/edit`)}>Compléter</Button>
@@ -79,12 +101,6 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
           <CardContent className="space-y-2 text-sm">
             <div><span className="text-muted-foreground">Unité :</span> {unit ? frLabel(unit.labels, unit.code) : "-"}</div>
             <div><span className="text-muted-foreground">Famille :</span> {family?.name ?? "-"}</div>
-            {article.deposit_amount !== null && (
-              <>
-                <div><span className="text-muted-foreground">Consigne :</span> {formatAmount(article.deposit_amount)} DT</div>
-                <div><span className="text-muted-foreground">Propriété :</span> {article.ownership === "supplier" ? "Au fournisseur" : "À nous"}</div>
-              </>
-            )}
           </CardContent>
         </Card>
         <Card>

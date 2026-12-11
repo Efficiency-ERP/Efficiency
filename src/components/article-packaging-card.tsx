@@ -31,7 +31,7 @@ export function ArticlePackagingCard({ article, editable }: { article: ArticleWi
       .catch((err) => setError(errorMessage(err)))
   }, [article.id])
 
-  const returnables = articles.filter((a) => a.deposit_amount != null && a.id !== article.id)
+  const returnables = articles.filter((a) => a.returnable && a.id !== article.id)
   const articleName = (id: string | null) => articles.find((a) => a.id === id)?.name
 
   const run = async (fn: () => Promise<void>) => {
