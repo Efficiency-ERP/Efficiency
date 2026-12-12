@@ -12,7 +12,8 @@ slice is under test the file is edited in place and preview is rebuilt from it. 
 - **Database actions the screens call:** `issue_document`, `cancel_document`, `derive_document`,
   `default_unit_price`.
 - **Screens:** Devis, Commandes, Livraisons, Retours (list, edit, print, "create the next document"); crates per
-  customer; stock quantity and average cost on the article page.
+  customer; stock quantity, average cost and last movements on the article page; a Stock section (État du stock,
+  Mouvements, Ajustements).
 
 ## Decisions
 

@@ -3,11 +3,9 @@
 import { Suspense } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { SectionTabs } from "@/components/section-tabs"
 import { StockAdjustmentsTab } from "@/components/stock-adjustments-tab"
 import { StockLevelsTab } from "@/components/stock-levels-tab"
 import { StockMovementsTab } from "@/components/stock-movements-tab"
-import { ARTICLES_TABS } from "@/lib/section-tabs-config"
 import { cn } from "@/lib/utils"
 
 const TABS = [
@@ -23,7 +21,6 @@ function StockScreen() {
 
   return (
     <div className="space-y-4">
-      <SectionTabs tabs={ARTICLES_TABS} />
       <h1 className="text-2xl font-bold">Stock</h1>
       <div className="flex gap-1 border-b">
         {TABS.map((t) => (
@@ -42,7 +39,7 @@ function StockScreen() {
         ))}
       </div>
       {tab === "etat" && <StockLevelsTab />}
-      {tab === "mouvements" && <StockMovementsTab initialArticleId={params.get("article")} />}
+      {tab === "mouvements" && <StockMovementsTab key={params.get("article") ?? "all"} initialArticleId={params.get("article")} />}
       {tab === "ajustements" && <StockAdjustmentsTab />}
     </div>
   )

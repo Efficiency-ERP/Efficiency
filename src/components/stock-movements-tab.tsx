@@ -12,32 +12,10 @@ import { useArticlesStore } from "@/contexts/articles-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { docHref, documentNumber, money } from "@/lib/documents/kinds"
 import { errorMessage } from "@/lib/errors"
+import { REASON_LABELS, reasonLabel } from "@/lib/stock-movement-labels"
 import {
   STOCK_PAGE_SIZE, getStockedArticleIds, listStockMovements, type ListedMovement,
 } from "@/lib/supabase/documents"
-
-const REASON_LABELS: Record<string, string> = {
-  sale: "Vente",
-  purchase: "Achat",
-  client_return: "Retour client",
-  supplier_return: "Retour fournisseur",
-  correction: "Ajustement",
-  returnable_back: "Retour casiers",
-  production: "Production",
-  opening: "Ouverture",
-}
-
-// A cancelled document is reversed by movements against the direction of its line.
-function isReversal(m: ListedMovement): boolean {
-  if (m.document?.status !== "cancelled") return false
-  const direction = m.line?.direction
-  return (direction === "out" && Number(m.quantity) > 0) || (direction === "in" && Number(m.quantity) < 0)
-}
-
-function reasonLabel(m: ListedMovement): string {
-  if (isReversal(m)) return `Annulation de ${m.document ? documentNumber(m.document) : ""}`.trim()
-  return REASON_LABELS[m.reason] ?? m.reason
-}
 
 export function StockMovementsTab({ initialArticleId }: { initialArticleId: string | null }) {
   const router = useRouter()

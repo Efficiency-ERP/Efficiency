@@ -520,6 +520,7 @@ export async function listStockMovements(args: {
   from: string | null
   to: string | null
   page: number                       // from 0
+  pageSize?: number                  // defaults to STOCK_PAGE_SIZE
 }): Promise<{ rows: ListedMovement[]; total: number }> {
   let query = createClient()
     .from("stock_movements")
@@ -530,11 +531,12 @@ export async function listStockMovements(args: {
   if (args.reason) query = query.eq("reason", args.reason)
   if (args.from) query = query.gte("date", args.from)
   if (args.to) query = query.lte("date", args.to)
-  const start = args.page * STOCK_PAGE_SIZE
+  const size = args.pageSize ?? STOCK_PAGE_SIZE
+  const start = args.page * size
   const { data, error, count } = await query
     .order("date", { ascending: false })
     .order("created_at", { ascending: false })
-    .range(start, start + STOCK_PAGE_SIZE - 1)
+    .range(start, start + size - 1)
   if (error) throw error
   return { rows: (data || []) as unknown as ListedMovement[], total: count ?? 0 }
 }

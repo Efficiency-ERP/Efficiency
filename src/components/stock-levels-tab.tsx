@@ -130,7 +130,7 @@ export function StockLevelsTab() {
               return (
                 <TableRow
                   key={r.key}
-                  className={`cursor-pointer ${r.quantity < 0 ? "bg-amber-50 hover:bg-amber-100" : ""}`}
+                  className={`cursor-pointer ${r.quantity < 0 ? "bg-amber-50 hover:bg-amber-100" : "hover:bg-muted/50"}`}
                   onClick={() => router.push(`/dashboard/stock?tab=mouvements&article=${r.articleId}`)}
                 >
                   <TableCell>{r.code}</TableCell>

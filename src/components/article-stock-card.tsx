@@ -3,12 +3,15 @@
 // Read-only stock of one article in each company the user can see.
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { formatQuantity } from "@/components/stock-levels-tab"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
-import { money } from "@/lib/documents/kinds"
+import { docHref, documentNumber, money } from "@/lib/documents/kinds"
 import { organizationName } from "@/lib/labels"
-import { getArticleStock } from "@/lib/supabase/documents"
+import { reasonLabel } from "@/lib/stock-movement-labels"
+import { getArticleStock, listStockMovements, type ListedMovement } from "@/lib/supabase/documents"
 import type { ArticleWithTaxes } from "@/lib/supabase/articles"
 import type { StockBalance } from "@/types/database"
 
@@ -17,9 +20,23 @@ export function ArticleStockCard({ article }: { article: ArticleWithTaxes }) {
   const { selectedOrgId } = useOrganizationSelection()
   const [balances, setBalances] = useState<StockBalance[]>([])
 
+  const [movements, setMovements] = useState<{ key: string; rows: ListedMovement[] } | null>(null)
+
   useEffect(() => {
     getArticleStock(article.id).then(setBalances).catch(() => setBalances([]))
   }, [article.id])
+
+  const movementsKey = `${article.id}|${selectedOrgId}`
+  useEffect(() => {
+    let cancelled = false
+    listStockMovements({
+      organizationId: selectedOrgId === "all" ? null : selectedOrgId,
+      articleId: article.id, reason: null, from: null, to: null, page: 0, pageSize: 10,
+    })
+      .then((r) => { if (!cancelled) setMovements({ key: movementsKey, rows: r.rows }) })
+      .catch(() => { if (!cancelled) setMovements({ key: movementsKey, rows: [] }) })
+    return () => { cancelled = true }
+  }, [article.id, selectedOrgId, movementsKey])
 
   const companies = organizations.filter((o) =>
     (selectedOrgId === "all" || o.id === selectedOrgId) &&
@@ -43,9 +60,53 @@ export function ArticleStockCard({ article }: { article: ArticleWithTaxes }) {
             </div>
           )
         })}
-        <Link className="underline hover:no-underline" href={`/dashboard/stock?tab=mouvements&article=${article.id}`}>
-          Voir les mouvements
-        </Link>
+        <div className="space-y-2 border-t pt-3">
+          <div className="font-medium">Derniers mouvements</div>
+          {movements?.key !== movementsKey ? (
+            <div className="text-muted-foreground">Chargement...</div>
+          ) : movements.rows.length === 0 ? (
+            <div className="text-muted-foreground">Aucun mouvement</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table className="text-xs">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Date</TableHead>
+                    {companies.length > 1 && <TableHead>Société</TableHead>}
+                    <TableHead>Document</TableHead>
+                    <TableHead className="text-right">Quantité</TableHead>
+                    <TableHead className="text-right">Stock après</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {movements.rows.map((m) => {
+                    const q = Number(m.quantity)
+                    return (
+                      <TableRow key={m.id}>
+                        <TableCell>{m.date}</TableCell>
+                        {companies.length > 1 && (
+                          <TableCell>{organizationName(organizations.find((o) => o.id === m.organization_id))}</TableCell>
+                        )}
+                        <TableCell>
+                          {m.document
+                            ? <Link className="underline hover:no-underline" href={docHref(m.document)}>{documentNumber(m.document)}</Link>
+                            : reasonLabel(m)}
+                        </TableCell>
+                        <TableCell className={`text-right ${q >= 0 ? "text-green-700" : "text-red-700"}`}>
+                          {q >= 0 ? "+" : ""}{formatQuantity(q)}
+                        </TableCell>
+                        <TableCell className="text-right">{formatQuantity(Number(m.quantity_after))}</TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          <Link className="inline-block underline hover:no-underline" href={`/dashboard/stock?tab=mouvements&article=${article.id}`}>
+            Tout voir
+          </Link>
+        </div>
       </CardContent>
     </Card>
   )
