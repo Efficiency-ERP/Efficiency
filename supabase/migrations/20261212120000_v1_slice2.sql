@@ -358,6 +358,16 @@ create trigger guard before insert or update or delete on public.price_component
 create trigger guard before insert or update or delete on public.document_financials
   for each row execute function private.document_children_guard();
 
+-- Is this article kept in stock? Its stock account (its own, else its
+-- category's): services and expenses have none and never go on a stock document.
+create or replace function private.article_is_stocked(p_article uuid)
+returns bool language sql stable security definer set search_path = '' as $$
+  select coalesce((select coalesce(a.stock_account_number, c.stock_account_number) is not null
+                     from public.articles a
+                     join public.article_categories c on c.id = a.category_id
+                    where a.id = p_article), false)
+$$;
+
 -- document_lines: article in reach of the company, unit, base quantity,
 -- and the direction stock documents need.
 create or replace function private.document_lines_prepare()
@@ -385,6 +395,9 @@ begin
     new.base_quantity := new.quantity * p.units_per_package;
   else
     new.base_quantity := new.quantity;
+  end if;
+  if d.kind = 'stock' and new.article_id is not null and not private.article_is_stocked(new.article_id) then
+    raise exception 'document_lines: % is not kept in stock (service or expense)', a.name;
   end if;
   if d.kind = 'stock' then
     new.direction := coalesce(new.direction, case d.subtype
@@ -809,7 +822,7 @@ end $$;
 -- Start a new draft from a document: quote → order, order → delivery note,
 -- delivery note → customer return or returned containers. Lines, prices and
 -- (for priced targets) components are copied; an order's delivery takes
--- only what is still to deliver. Stock documents take article lines only:
+-- only what is still to deliver. Stock documents take stock articles only:
 -- a customer return the goods, a containers return the returnables.
 -- Runs with the caller's rights.
 create or replace function public.derive_document(
@@ -849,9 +862,9 @@ begin
      where dl.document_id = src.id
      order by dl.position, dl.created_at
   loop
-    -- stock documents carry articles only; crates go back on a returnable_back,
-    -- goods on a client_return
-    continue when p_kind = 'stock' and l.article_id is null;
+    -- stock documents carry stock articles only (no free text, services or
+    -- expenses); crates go back on a returnable_back, goods on a client_return
+    continue when p_kind = 'stock' and not private.article_is_stocked(l.article_id);
     continue when p_subtype = 'returnable_back'
               and not (select a.returnable from public.articles a where a.id = l.article_id);
     continue when p_subtype = 'client_return'
