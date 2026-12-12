@@ -2327,10 +2327,7 @@ export type Database = {
       }
     }
     Functions: {
-      cancel_document: {
-        Args: { p_document: string }
-        Returns: undefined
-      }
+      cancel_document: { Args: { p_document: string }; Returns: undefined }
       default_unit_price: {
         Args: {
           p_article: string
@@ -2339,16 +2336,13 @@ export type Database = {
           p_organization: string
           p_quantity?: number
         }
-        Returns: number
+        Returns: unknown
       }
       derive_document: {
         Args: { p_from: string; p_kind: string; p_subtype?: string }
         Returns: string
       }
-      issue_document: {
-        Args: { p_document: string }
-        Returns: string
-      }
+      issue_document: { Args: { p_document: string }; Returns: string }
     }
     Enums: {
       [_ in never]: never
