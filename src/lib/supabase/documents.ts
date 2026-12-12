@@ -108,7 +108,7 @@ export async function loadSalesProcess(): Promise<ProcessInput> {
         lines:document_lines(article_id, packaging_id, quantity)`)
       .in("kind", ["quote", "order", "stock"]),
     supabase.from("document_links").select("from_document_id, to_document_id, type"),
-    supabase.from("articles").select("id").eq("returnable", true),
+    supabase.from("articles").select("id, returnable, stock_account_number, category:article_categories(stock_account_number)"),
   ])
   if (docs.error) throw docs.error
   if (links.error) throw links.error
@@ -137,8 +137,23 @@ export async function loadSalesProcess(): Promise<ProcessInput> {
   return {
     documents,
     links: (links.data || []).map((l) => ({ fromId: l.from_document_id, toId: l.to_document_id, type: l.type })),
-    returnableArticleIds: new Set((articles.data || []).map((a) => a.id)),
+    returnableArticleIds: new Set((articles.data || []).filter((a) => a.returnable).map((a) => a.id)),
+    stockedArticleIds: stockedIds((articles.data || []) as unknown as StockRow[]),
   }
+}
+
+// An article is stocked when its own stock account, or else its category's, is set.
+type StockRow = { id: string; stock_account_number: string | null; category: { stock_account_number: string | null } | null }
+
+const stockedIds = (rows: StockRow[]) =>
+  new Set(rows.filter((a) => (a.stock_account_number ?? a.category?.stock_account_number ?? null) !== null).map((a) => a.id))
+
+// Ids of the stocked articles (the organization_articles view does not expose the category's stock account).
+export async function getStockedArticleIds(): Promise<Set<string>> {
+  const { data, error } = await createClient()
+    .from("articles").select("id, stock_account_number, category:article_categories(stock_account_number)")
+  if (error) throw error
+  return stockedIds((data || []) as unknown as StockRow[])
 }
 
 // What issued delivery notes already took from an order, per article and packaging.

@@ -35,6 +35,7 @@ export type FlagAction =
   | { kind: "open"; label: string; href: string }
   | { kind: "derive"; label: string; sourceId: string; target: DocType }
   | { kind: "cancel"; label: string; documentId: string; confirm: string }
+  | { kind: "soon"; label: string; hint: string }      // not available yet: shown disabled
 
 export type Flag = {
   key: FlagKey
@@ -69,6 +70,7 @@ export type ProcessInput = {
   documents: ProcessDocument[]
   links: ProcessLink[]
   returnableArticleIds: Set<string>
+  stockedArticleIds: Set<string>             // articles kept in stock (services and expenses are not)
 }
 
 const lineKey = (articleId: string, packagingId: string | null) => `${articleId}|${packagingId ?? ""}`
@@ -82,7 +84,7 @@ const isSubtype = (d: ProcessDocument, subtype: string) => d.kind === "stock" &&
 
 // today: "YYYY-MM-DD", passed in so this stays pure.
 export function groupAffaires(input: ProcessInput, today: string): Affaire[] {
-  const { documents, links, returnableArticleIds } = input
+  const { documents, links, returnableArticleIds, stockedArticleIds } = input
   const byId = new Map(documents.map((d) => [d.id, d]))
   const parent = new Map<string, string>()
   const find = (x: string): string => {
@@ -104,7 +106,7 @@ export function groupAffaires(input: ProcessInput, today: string): Affaire[] {
   const affaires = [...groups.values()].map((docs) => {
     const sorted = [...docs].sort(byDate)
     const ids = new Set(sorted.map((d) => d.id))
-    return buildAffaire(sorted, usable.filter((l) => ids.has(l.fromId)), returnableArticleIds, today)
+    return buildAffaire(sorted, usable.filter((l) => ids.has(l.fromId)), returnableArticleIds, stockedArticleIds, today)
   })
   // Most recent activity first.
   return affaires.sort((a, b) => lastDate(b).localeCompare(lastDate(a)))
@@ -112,7 +114,7 @@ export function groupAffaires(input: ProcessInput, today: string): Affaire[] {
 
 const lastDate = (a: Affaire) => a.documents[a.documents.length - 1].date
 
-function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], returnable: Set<string>, today: string): Affaire {
+function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], returnable: Set<string>, stocked: Set<string>, today: string): Affaire {
   const quotes = documents.filter((d) => d.kind === "quote")
   const orders = documents.filter((d) => d.kind === "order")
   const deliveries = documents.filter((d) => isSubtype(d, "delivery"))
@@ -132,7 +134,7 @@ function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], return
     linesToDeliver: 0, orderLinesTotal: 0, cratesToCollect: 0, hasCrates: false,
     flags: [], stage: "draft", owner: null,
   }
-  const ctx: Context = { returnable, today, byId: new Map(documents.map((d) => [d.id, d])) }
+  const ctx: Context = { returnable, stocked, today, byId: new Map(documents.map((d) => [d.id, d])) }
   const progress = orderProgress(draft, ctx)
   draft.linesToDeliver = progress.reduce((s, p) => s + p.remaining.length, 0)
   draft.orderLinesTotal = progress.reduce((s, p) => s + p.total, 0)
@@ -147,12 +149,13 @@ function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], return
 
 // ---- measures ------------------------------------------------------------------
 
-type Context = { returnable: Set<string>; today: string; byId: Map<string, ProcessDocument> }
+type Context = { returnable: Set<string>; stocked: Set<string>; today: string; byId: Map<string, ProcessDocument> }
 
 type OrderProgress = { order: ProcessDocument; total: number; remaining: string[] }
 
 // Per issued order: what is still to deliver (order quantity minus issued deliveries
-// linked by "fulfils"), per article and packaging. Free lines are not delivered.
+// linked by "fulfils"), per article and packaging. Only stocked articles are delivered:
+// services, expenses and free-text lines never need a delivery.
 function orderProgress(a: Affaire, ctx: Context): OrderProgress[] {
   return a.orders.filter((o) => o.status === "issued").map((order) => {
     const delivered = new Map<string, number>()
@@ -168,7 +171,7 @@ function orderProgress(a: Affaire, ctx: Context): OrderProgress[] {
     }
     const ordered = new Map<string, number>()
     for (const line of order.lines) {
-      if (!line.articleId) continue
+      if (!line.articleId || !ctx.stocked.has(line.articleId)) continue
       const k = lineKey(line.articleId, line.packagingId)
       ordered.set(k, (ordered.get(k) ?? 0) + line.quantity)
     }
@@ -176,6 +179,11 @@ function orderProgress(a: Affaire, ctx: Context): OrderProgress[] {
     return { order, total: ordered.size, remaining }
   })
 }
+
+// An issued order with lines that are never delivered (services, expenses, free text):
+// they are invoiced without a delivery.
+const hasServiceLines = (a: Affaire, ctx: Context) =>
+  a.orders.some((o) => o.status === "issued" && o.lines.some((l) => !l.articleId || !ctx.stocked.has(l.articleId)))
 
 function returnableQuantity(d: ProcessDocument, returnable: Set<string>): number {
   return d.lines.reduce((s, l) => s + (l.articleId && returnable.has(l.articleId) ? l.quantity : 0), 0)
@@ -236,6 +244,8 @@ const awaitingClientRule: FlagRule = (a, ctx) =>
     }]
   })
 
+const INVOICE_SOON = "La facturation arrive avec l'étape suivante"
+
 const deliverRule: FlagRule = (a, ctx) =>
   orderProgress(a, ctx).filter((p) => p.remaining.length > 0).map((p) => {
     const draftDelivery = a.deliveries.find((d) =>
@@ -247,9 +257,12 @@ const deliverRule: FlagRule = (a, ctx) =>
       detail: `${n} ligne${n > 1 ? "s" : ""}`,
       tone: "violet" as const,
       owner: "us" as const,
-      actions: [draftDelivery
-        ? { kind: "open" as const, label: "Ouvrir le BL", href: docHref(draftDelivery) }
-        : { kind: "derive" as const, label: "Créer le BL", sourceId: p.order.id, target: DOC_TYPES.delivery }],
+      actions: [
+        draftDelivery
+          ? { kind: "open" as const, label: "Ouvrir le BL", href: docHref(draftDelivery) }
+          : { kind: "derive" as const, label: "Créer le BL", sourceId: p.order.id, target: DOC_TYPES.delivery },
+        { kind: "soon" as const, label: "Facturer avant livraison", hint: INVOICE_SOON },
+      ],
     }
   })
 
@@ -274,17 +287,23 @@ const cratesRule: FlagRule = (a, ctx) => {
   }]
 }
 
-const invoiceRule: FlagRule = (a) =>
-  a.deliveries.some((d) => d.status === "issued")
-    ? [{
-      key: "invoice" as const,
-      label: "À facturer",
-      hint: "La facturation arrive avec l'étape suivante",
-      tone: "green" as const,
-      owner: "us" as const,
-      actions: [],
-    }]
-    : []
+// One "À facturer" flag per affaire, whatever the reasons: goods delivered, services ordered.
+const invoiceRule: FlagRule = (a, ctx) => {
+  const reasons = [
+    ...(a.deliveries.some((d) => d.status === "issued") ? ["livré"] : []),
+    ...(hasServiceLines(a, ctx) ? ["prestations"] : []),
+  ]
+  if (reasons.length === 0) return []
+  return [{
+    key: "invoice" as const,
+    label: "À facturer",
+    detail: reasons.join(", "),
+    hint: INVOICE_SOON,
+    tone: "green" as const,
+    owner: "us" as const,
+    actions: [],
+  }]
+}
 
 const FLAG_RULES: FlagRule[] = [draftRule, awaitingClientRule, deliverRule, cratesRule, invoiceRule]
 

@@ -32,6 +32,7 @@ function documentErrorMessage(message: string | undefined): string | null {
   if (m.includes("not in the company's tenant")) return "Ce contact n'appartient pas au groupe de la société"
   if (m.includes("not in this company's catalogue")) return "Cet article n'est pas dans le catalogue de la société"
   if (m.includes("packaging belongs to another article")) return "Ce conditionnement appartient à un autre article"
+  if (m.includes("is not kept in stock")) return "Cet article n'est pas stocké (service ou frais) : il ne va pas sur un bon de livraison"
   const before = m.match(/documents: the date (\S+) is before the last issued (\S+) \((\S+)\)/)
   if (before) return `La date ${before[1]} est antérieure au dernier document émis (${before[2]}, ${before[3]})`
   const stock = m.match(/stock: (.+) already has a movement on (\S+) \(after (\S+)\)/)

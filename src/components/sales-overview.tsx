@@ -76,6 +76,9 @@ function FlagButton({ action, busyKey, onRun }: {
   if (action.kind === "open") {
     return <Button asChild size="sm" variant="outline"><Link href={action.href}>{action.label}</Link></Button>
   }
+  if (action.kind === "soon") {
+    return <span title={action.hint}><Button size="sm" variant="outline" disabled>{action.label}</Button></span>
+  }
   const busy = busyKey === actionKey(action)
   return (
     <Button size="sm" variant="outline" disabled={busyKey !== null} onClick={() => onRun(action)}>
@@ -128,7 +131,7 @@ export function SalesOverview() {
   [affaires, stage, owner, cratesOnly])
 
   const run = useCallback(async (action: FlagAction) => {
-    if (action.kind === "open") return
+    if (action.kind === "open" || action.kind === "soon") return
     if (action.kind === "cancel" && !window.confirm(action.confirm)) return
     setBusyKey(actionKey(action))
     setActionError(null)

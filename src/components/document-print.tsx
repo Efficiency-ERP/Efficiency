@@ -4,7 +4,8 @@
 // Quotes and orders show prices, discounts, taxes and totals; delivery notes
 // and returns show quantities and unit prices only. Used by the print page and
 // by the preview of the document screen.
-import { useState } from "react"
+import { useRef, useState } from "react"
+import { A4_HEIGHT_PX, A4_WIDTH_PX, useA4Pages, useFitScale } from "@/components/use-a4-pages"
 import { Button } from "@/components/ui/button"
 import { Sheet as Drawer, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { errorMessage } from "@/lib/errors"
@@ -86,17 +87,15 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
   })
 
   const summary = summarizeTaxes(full.components, taxes)
-
   const watermark = doc.status === "draft" ? "BROUILLON" : doc.status === "cancelled" ? "ANNULÉ" : null
 
-  const cell = "border px-2 py-1"
-  return (
-    <div className="relative mx-auto max-w-[210mm] overflow-hidden bg-white p-8 text-black print:p-0">
-      {watermark && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-          <span className="-rotate-[30deg] select-none text-8xl font-bold tracking-widest text-neutral-300/50">{watermark}</span>
-        </div>
-      )}
+  const cell = "border px-1.5 py-1 break-words"
+  const widths = ["26mm", "14mm", ...(type.priced ? ["26mm"] : []), ...(calculated ? ["18mm", "26mm", "16mm"] : [])]
+
+  // ---- the blocks of a sheet (rendered once to be measured, then once per page) ----
+
+  const fullHeader = (
+    <div className="pb-4">
       <div className="flex justify-between gap-8">
         <Identity contact={company} />
         <div className="space-y-1 text-right">
@@ -105,42 +104,58 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
           <div className="text-sm">Date : {doc.date}</div>
         </div>
       </div>
-
       <div className="mt-6 rounded border p-3">
         <div className="mb-1 text-xs uppercase text-neutral-500">Client</div>
         <Identity contact={customer} />
         {delivery?.delivery_address && <div className="mt-1 text-sm">Livraison : {delivery.delivery_address}</div>}
       </div>
+    </div>
+  )
 
-      <table className="mt-6 w-full border-collapse text-sm">
-        <thead>
-          <tr className="bg-neutral-100 text-left">
-            <th className={cell}>Désignation</th>
-            <th className={cell}>Cond.</th>
-            <th className={`${cell} text-right`}>Qté</th>
-            {type.priced && <th className={`${cell} text-right`}>PU HT</th>}
-            {calculated && <th className={`${cell} text-right`}>Remise</th>}
-            {calculated && <th className={`${cell} text-right`}>Net HT</th>}
-            {calculated && <th className={`${cell} text-right`}>TVA</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {lines.map(({ line, packaging, discount, vatRate }) => (
-            <tr key={line.id}>
-              <td className={cell}>{line.description}</td>
-              <td className={cell}>{packaging ? `${packaging.name} (${Number(packaging.units_per_package)})` : ""}</td>
-              <td className={`${cell} text-right`}>{Number(line.quantity)}</td>
-              {type.priced && <td className={`${cell} text-right`}>{line.price ? formatAmount(line.price.unit_price) : ""}</td>}
-              {calculated && <td className={`${cell} text-right`}>{discount}</td>}
-              {calculated && <td className={`${cell} text-right`}>{line.price?.net_amount != null ? formatAmount(line.price.net_amount) : ""}</td>}
-              {calculated && <td className={`${cell} text-right`}>{vatRate}</td>}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+  const compactHeader = (
+    <div className="flex justify-between gap-8 border-b pb-2 mb-4 text-sm">
+      <div className="font-semibold">{company?.legal_name}</div>
+      <div>{type.singular} N° {documentNumber(doc)}</div>
+    </div>
+  )
 
+  const colgroup = (
+    <colgroup>
+      <col />
+      {widths.map((w, i) => <col key={i} style={{ width: w }} />)}
+    </colgroup>
+  )
+
+  const thead = (
+    <thead data-m="thead">
+      <tr className="bg-neutral-100 text-left">
+        <th className={cell}>Désignation</th>
+        <th className={cell}>Cond.</th>
+        <th className={`${cell} text-right`}>Qté</th>
+        {type.priced && <th className={`${cell} text-right`}>PU HT</th>}
+        {calculated && <th className={`${cell} text-right`}>Remise</th>}
+        {calculated && <th className={`${cell} text-right`}>Net HT</th>}
+        {calculated && <th className={`${cell} text-right`}>TVA</th>}
+      </tr>
+    </thead>
+  )
+
+  const rows = lines.map(({ line, packaging, discount, vatRate }) => (
+    <tr key={line.id} data-m="row">
+      <td className={cell}>{line.description}</td>
+      <td className={cell}>{packaging ? `${packaging.name} (${Number(packaging.units_per_package)})` : ""}</td>
+      <td className={`${cell} text-right`}>{Number(line.quantity)}</td>
+      {type.priced && <td className={`${cell} text-right`}>{line.price ? formatAmount(line.price.unit_price) : ""}</td>}
+      {calculated && <td className={`${cell} text-right`}>{discount}</td>}
+      {calculated && <td className={`${cell} text-right`}>{line.price?.net_amount != null ? formatAmount(line.price.net_amount) : ""}</td>}
+      {calculated && <td className={`${cell} text-right`}>{vatRate}</td>}
+    </tr>
+  ))
+
+  const closing = (
+    <div className="pt-6">
       {calculated && (
-        <div className="mt-6 flex items-start justify-end gap-8">
+        <div className="flex items-start justify-end gap-8">
           <table className="border-collapse text-sm">
             <tbody>
               <tr><td className={cell}>Total HT</td><td className={`${cell} text-right`}>{money(financials?.total_net)}</td></tr>
@@ -179,15 +194,88 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       )}
 
       {!calculated && (
-        <div className="mt-10 grid grid-cols-2 gap-8 text-sm">
+        <div className="mt-4 grid grid-cols-2 gap-8 text-sm">
           <div className="h-28 rounded border p-2">{type.key === "delivery" ? "Cachet et signature du livreur" : "Cachet et signature de la société"}</div>
           <div className="h-28 rounded border p-2">{type.key === "delivery" ? "Cachet et signature du client (reçu par)" : "Cachet et signature du client"}</div>
         </div>
       )}
     </div>
   )
+
+  // ---- pagination ---------------------------------------------------------------------
+
+  const measureRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const pages = useA4Pages(measureRef, sheet)
+  const scale = useFitScale(containerRef)
+  const count = pages?.length ?? 1
+
+  return (
+    <div ref={containerRef} className="relative w-full text-black">
+      <style>{PRINT_CSS}</style>
+      {/* Hidden copy, same width as the content area of a sheet: only used to measure. */}
+      <div ref={measureRef} aria-hidden className="pointer-events-none absolute -left-[9999px] top-0 invisible" style={{ width: "180mm" }}>
+        <div data-m="full">{fullHeader}</div>
+        <div data-m="compact">{compactHeader}</div>
+        <table className="w-full table-fixed border-collapse text-sm">
+          {colgroup}
+          {thead}
+          <tbody>{rows}</tbody>
+        </table>
+        <div data-m="tail">{closing}</div>
+      </div>
+
+      {pages && (
+        <div
+          className="doc-pages-outer"
+          style={{ height: count * (A4_HEIGHT_PX + SHEET_GAP_PX) * scale, width: A4_WIDTH_PX * scale, margin: "0 auto" }}
+        >
+          <div className="doc-pages" style={{ width: "210mm", transformOrigin: "top left", transform: `scale(${scale})` }}>
+            {pages.map((page, index) => (
+              <div key={index} className="doc-sheet relative overflow-hidden bg-white" style={{ width: "210mm", height: "297mm", marginBottom: SHEET_GAP_PX }}>
+                {watermark && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+                    <span className="-rotate-[30deg] select-none text-8xl font-bold tracking-widest text-neutral-300/50">{watermark}</span>
+                  </div>
+                )}
+                <div className="absolute inset-[15mm] overflow-hidden">
+                  {index === 0 ? fullHeader : compactHeader}
+                  {(page.end > page.start || lines.length === 0) && (
+                    <table className="w-full table-fixed border-collapse text-sm">
+                      {colgroup}
+                      {thead}
+                      <tbody>{rows.slice(page.start, page.end)}</tbody>
+                    </table>
+                  )}
+                  {page.tail && closing}
+                </div>
+                <div className="absolute bottom-[8mm] left-[15mm] right-[15mm] text-right text-xs text-neutral-500">
+                  Page {index + 1} / {count}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
 
+const SHEET_GAP_PX = 16
+
+// Preview: sheets on a grey background with shadow and gaps, scaled to the width.
+// Print: exact A4 sheets, one per printed page, nothing else.
+const PRINT_CSS = `
+.doc-sheet { box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+@page { size: A4; margin: 0 }
+@media print {
+  html, body { background: #fff !important; margin: 0 !important }
+  .doc-pages-outer { height: auto !important; width: auto !important; margin: 0 !important }
+  .doc-pages { transform: none !important }
+  .doc-sheet { margin: 0 !important; box-shadow: none !important; height: 296.5mm !important; break-after: page; page-break-after: always }
+  .doc-sheet:last-child { break-after: auto; page-break-after: auto }
+}
+`
 // "Aperçu" button of the document screen: the saved document as it prints.
 export function DocumentPreviewButton({ id, dirty }: { id: string; dirty: boolean }) {
   const [open, setOpen] = useState(false)
@@ -226,7 +314,7 @@ export function DocumentPreviewButton({ id, dirty }: { id: string; dirty: boolea
             {loading && <div className="text-sm text-muted-foreground">Chargement...</div>}
             {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}
             {missing && <div className="text-sm">Document introuvable</div>}
-            {sheet && <div className="border bg-white shadow-sm"><DocumentPrint sheet={sheet} /></div>}
+            {sheet && <DocumentPrint sheet={sheet} />}
           </div>
         </SheetContent>
       </Drawer>

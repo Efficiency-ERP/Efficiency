@@ -22,8 +22,8 @@ export default function PrintPage({ params }: { params: Promise<{ id: string }> 
   if (!sheet) return <div className="p-8 text-muted-foreground">Chargement...</div>
 
   return (
-    <div className="mx-auto max-w-[210mm] bg-white p-8 text-black print:p-0">
-      <div className="mb-6 flex justify-end gap-2 print:hidden">
+    <div className="relative min-h-screen bg-neutral-100 p-4 text-black print:bg-white print:p-0">
+      <div className="mx-auto mb-4 flex max-w-[210mm] justify-end gap-2 print:hidden">
         <button className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white" onClick={() => window.print()}>
           Imprimer
         </button>

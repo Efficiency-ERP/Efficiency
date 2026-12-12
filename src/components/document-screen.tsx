@@ -30,7 +30,7 @@ import { getContactTerms } from "@/lib/supabase/contacts"
 import {
   cancelDocument, deleteDraft, deliveredKey, deriveDocument, getAllPackagings,
   getCatalogue, getDefaultUnitPrice, getDeliveredQuantities, getDocument, getLinkedDocuments,
-  getStockBalances, issueDocument, saveDelivery, saveDraft,
+  getStockBalances, getStockedArticleIds, issueDocument, saveDelivery, saveDraft,
   type FullDocument, type LinkedDocument,
 } from "@/lib/supabase/documents"
 import type { ArticlePackaging, ContactTerms, OrganizationArticle, StockBalance } from "@/types/database"
@@ -131,6 +131,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const [catalogue, setCatalogue] = useState<OrganizationArticle[]>([])
   const [terms, setTerms] = useState<ContactTerms | null>(null)
   const [stock, setStock] = useState<StockBalance[]>([])
+  const [stockedIds, setStockedIds] = useState<Set<string> | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -182,10 +183,21 @@ function DocumentForm({ type, loaded, initial, reload }: {
     return contacts.filter((c) => (c.active && c.roles.includes("customer") && c.tenant_id === tenant) || c.id === contactId)
   }, [contacts, org, contactId])
 
-  const articles = useMemo(
-    () => (type.key === "returnable_back" ? catalogue.filter((a) => a.returnable) : catalogue),
-    [catalogue, type.key],
-  )
+  // Stock documents only take stocked articles (not services or expenses).
+  const isStockDoc = type.key === "delivery" || type.key === "client_return" || type.key === "returnable_back"
+  useEffect(() => {
+    if (!isStockDoc) return
+    let cancelled = false
+    getStockedArticleIds()
+      .then((ids) => { if (!cancelled) setStockedIds(ids) })
+      .catch((err) => { if (!cancelled) setError(errorMessage(err, "Le chargement du catalogue a échoué")) })
+    return () => { cancelled = true }
+  }, [isStockDoc])
+
+  const articles = useMemo(() => {
+    const stocked = isStockDoc ? catalogue.filter((a) => a.id !== null && stockedIds?.has(a.id)) : catalogue
+    return type.key === "returnable_back" ? stocked.filter((a) => a.returnable) : stocked
+  }, [catalogue, type.key, isStockDoc, stockedIds])
 
   // ---- price ----------------------------------------------------------------
 
