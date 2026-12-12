@@ -4,6 +4,7 @@ import type {
   OrganizationArticle, PriceComponent, ReturnableBalance, StockBalance,
 } from "@/types/database"
 import { DOC_TYPES, type DocType } from "@/lib/documents/kinds"
+import type { ProcessDocument, ProcessInput } from "@/lib/documents/process"
 
 // Sales documents (quotes, orders, delivery notes, returns). The database
 // calculates, numbers and moves stock; these functions only read, write drafts
@@ -94,6 +95,50 @@ export async function getLinkedDocuments(id: string): Promise<LinkedDocument[]> 
   const rows = (list: unknown, relation: LinkedDocument["relation"]) =>
     ((list || []) as LinkRow[]).flatMap((r) => (r.other ? [{ ...r.other, relation, type: r.type }] : []))
   return [...rows(from.data, "source"), ...rows(to.data, "next")]
+}
+
+// Everything the sales overview needs, in three queries: the sales documents (with
+// customer, total and lines), the links between documents, the returnable articles.
+export async function loadSalesProcess(): Promise<ProcessInput> {
+  const supabase = createClient()
+  const [docs, links, articles] = await Promise.all([
+    supabase.from("documents")
+      .select(`id, kind, subtype, status, number, date, created_at, organization_id, contact_id,
+        contact:contacts(display_name, legal_name), financials:document_financials(total),
+        lines:document_lines(article_id, packaging_id, quantity)`)
+      .in("kind", ["quote", "order", "stock"]),
+    supabase.from("document_links").select("from_document_id, to_document_id, type"),
+    supabase.from("articles").select("id").eq("returnable", true),
+  ])
+  if (docs.error) throw docs.error
+  if (links.error) throw links.error
+  if (articles.error) throw articles.error
+
+  type Row = {
+    id: string; kind: string; subtype: string | null; status: string; number: string | null
+    date: string; created_at: string; organization_id: string; contact_id: string | null
+    contact: { display_name: string; legal_name: string } | null
+    financials: { total: number | null } | { total: number | null }[] | null
+    lines: { article_id: string | null; packaging_id: string | null; quantity: number }[]
+  }
+  const salesStock = ["delivery", "client_return", "returnable_back"]
+  const documents: ProcessDocument[] = ((docs.data || []) as unknown as Row[])
+    .filter((d) => d.kind !== "stock" || (d.subtype !== null && salesStock.includes(d.subtype)))
+    .map((d) => {
+      const fin = Array.isArray(d.financials) ? d.financials[0] : d.financials
+      return {
+        id: d.id, kind: d.kind, subtype: d.subtype, status: d.status, number: d.number,
+        date: d.date, createdAt: d.created_at, organizationId: d.organization_id, contactId: d.contact_id,
+        contactName: d.contact?.display_name || d.contact?.legal_name || "",
+        total: fin?.total === null || fin?.total === undefined ? null : Number(fin.total),
+        lines: (d.lines || []).map((l) => ({ articleId: l.article_id, packagingId: l.packaging_id, quantity: Number(l.quantity) })),
+      }
+    })
+  return {
+    documents,
+    links: (links.data || []).map((l) => ({ fromId: l.from_document_id, toId: l.to_document_id, type: l.type })),
+    returnableArticleIds: new Set((articles.data || []).map((a) => a.id)),
+  }
 }
 
 // What issued delivery notes already took from an order, per article and packaging.

@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { docHref, docTypeOf, documentNumber, money, statusLabel } from "@/lib/documents/kinds"
 import type { LinkedDocument } from "@/lib/supabase/documents"
-import type { DocumentFinancials } from "@/types/database"
+import { summarizeTaxes } from "@/lib/documents/tax-summary"
+import type { DocumentFinancials, PriceComponent, Tax } from "@/types/database"
 
 export function StatusBadge({ doc }: { doc: { kind: string; subtype: string | null; status: string } }) {
   const variant = doc.status === "draft" ? "outline" : doc.status === "cancelled" ? "destructive" : "default"
@@ -16,8 +17,13 @@ export function StatusBadge({ doc }: { doc: { kind: string; subtype: string | nu
 }
 
 // Totals as calculated by the database (quotes and orders).
-export function TotalsBox({ financials }: { financials: DocumentFinancials | null }) {
+export function TotalsBox({ financials, components = [], taxes = [] }: {
+  financials: DocumentFinancials | null
+  components?: PriceComponent[]
+  taxes?: Tax[]
+}) {
   const f = financials
+  const taxRows = summarizeTaxes(components, taxes)
   const row = (label: string, value: number | null | undefined, strong = false) => (
     <div className={`flex justify-between ${strong ? "border-t pt-2 font-semibold" : ""}`}>
       <span className={strong ? undefined : "text-muted-foreground"}>{label}</span>
@@ -30,7 +36,16 @@ export function TotalsBox({ financials }: { financials: DocumentFinancials | nul
         {row("Total HT", f?.total_net)}
         {row("Remises", f?.total_discounts)}
         {f && Number(f.total_charges ?? 0) !== 0 && row("Frais", f.total_charges)}
-        {row("Taxes", f?.total_tax)}
+        {taxRows.length === 0
+          ? row("Taxes", f?.total_tax)
+          : taxRows.map((t) => (
+            <div key={t.key} className="flex justify-between">
+              <span className="text-muted-foreground">
+                {t.label} <span className="text-xs">sur {money(t.base)}</span>
+              </span>
+              <span>{money(t.amount)}</span>
+            </div>
+          ))}
         {row("Total TTC", f?.total, true)}
       </CardContent>
     </Card>

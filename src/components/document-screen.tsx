@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { DocumentPreviewButton } from "@/components/document-print"
 import { DocumentLinesTable, type LineQuantities, type LineWarning } from "@/components/document-lines-table"
 import {
   LinkedDocuments, StatusBadge, TotalsBox, TransportCard, emptyTransport, toLocalInput, transportPatch,
@@ -133,6 +134,14 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+
+  // Unsaved changes: what is on screen against what was loaded.
+  const formSnapshot = () => JSON.stringify([
+    contactId, date, paymentTerms, transport,
+    lines.map(({ key: _key, ...rest }) => rest),
+  ])
+  const [loadedSnapshot] = useState(formSnapshot)
+  const dirty = editable && formSnapshot() !== loadedSnapshot
 
   const org = organizations.find((o) => o.id === orgId)
   const contact = contacts.find((c) => c.id === contactId)
@@ -456,6 +465,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
           {doc?.status === "issued" && (
             <Button variant="outline" onClick={() => onCancel()} disabled={busy}>Annuler</Button>
           )}
+          {doc && <DocumentPreviewButton id={doc.id} dirty={dirty} />}
           {doc?.status === "issued" && (
             <Button asChild variant="outline"><Link href={`/print/${doc.id}`} target="_blank">Imprimer</Link></Button>
           )}
@@ -578,7 +588,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
         </CardContent>
       </Card>
 
-      {type.calculated && <TotalsBox financials={full?.financials ?? null} />}
+      {type.calculated && <TotalsBox financials={full?.financials ?? null} components={full?.components ?? []} taxes={taxes} />}
 
       <LinkedDocuments links={links} />
     </div>

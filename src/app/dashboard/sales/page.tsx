@@ -1,8 +1,6 @@
-// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
-import { redirect } from "next/navigation"
+import { SalesOverview } from "@/components/sales-overview"
 
-// The sidebar links here; the section itself has no content of its own —
-// it lands on its first tab (Quotes), same as clicking that tab directly.
-export default function SalesSectionPage() {
-  redirect("/dashboard/quotes")
+// "Ventes": the process overview, first tab of the sales section.
+export default function SalesPage() {
+  return <SalesOverview />
 }

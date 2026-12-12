@@ -38,10 +38,10 @@ const allNavigationItems: NavigationItem[] = [
   },
   {
     title: "Ventes",
-    url: "/dashboard/quotes",
+    url: "/dashboard/sales",
     icon: FileSignature,
     activePaths: [
-      "/dashboard/sales-orders", "/dashboard/deliveries", "/dashboard/returns", "/dashboard/consignments",
+      "/dashboard/quotes", "/dashboard/sales-orders", "/dashboard/deliveries", "/dashboard/returns", "/dashboard/consignments",
     ],
   },
   {
@@ -98,17 +98,19 @@ function generateBreadcrumbs(path: string): Array<{ label: string; href: string;
 
   const pathSegments = path.split("/").filter(Boolean)
 
-  if (pathSegments.includes("quotes")) {
-    breadcrumbs.push({ label: "Ventes", href: "/dashboard/quotes", isLast: false })
+  if (pathSegments.includes("sales")) {
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: true })
+  } else if (pathSegments.includes("quotes")) {
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Devis", href: "/dashboard/quotes", isLast: true })
   } else if (pathSegments.includes("sales-orders")) {
-    breadcrumbs.push({ label: "Ventes", href: "/dashboard/quotes", isLast: false })
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Commandes", href: "/dashboard/sales-orders", isLast: true })
   } else if (pathSegments.includes("deliveries")) {
-    breadcrumbs.push({ label: "Ventes", href: "/dashboard/quotes", isLast: false })
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Bons de livraison", href: "/dashboard/deliveries", isLast: true })
   } else if (pathSegments.includes("returns")) {
-    breadcrumbs.push({ label: "Ventes", href: "/dashboard/quotes", isLast: false })
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Retours", href: "/dashboard/returns", isLast: true })
   } else if (pathSegments.includes("orders")) {
     breadcrumbs.push({ label: "Achats", href: "/dashboard/purchasing", isLast: false })
@@ -132,7 +134,7 @@ function generateBreadcrumbs(path: string): Array<{ label: string; href: string;
     breadcrumbs.push({ label: "Articles", href: "/dashboard/articles", isLast: false })
     breadcrumbs.push({ label: "Entrées / Sorties", href: "/dashboard/issues", isLast: true })
   } else if (pathSegments.includes("consignments")) {
-    breadcrumbs.push({ label: "Ventes", href: "/dashboard/quotes", isLast: false })
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Consignations", href: "/dashboard/consignments", isLast: true })
   } else if (pathSegments.includes("profile")) {
     breadcrumbs.push({ label: "Profil", href: "/dashboard/profile", isLast: true })

@@ -1,6 +1,7 @@
 import type { SectionTab } from "@/components/section-tabs"
 
 export const SALES_TABS: SectionTab[] = [
+  { label: "Vue d'ensemble", href: "/dashboard/sales" },
   { label: "Devis", href: "/dashboard/quotes" },
   { label: "Commandes", href: "/dashboard/sales-orders" },
   { label: "Bons de livraison", href: "/dashboard/deliveries" },
