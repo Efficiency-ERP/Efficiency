@@ -217,8 +217,8 @@ from (values
   ('d0000000-0000-4000-8000-000000000703','d0000000-0000-4000-8000-000000000512',80.000, 1)
 ) as v(pl, art, price, minq);
 
--- The hotel has a goods entrance: the delivery note's address comes from here.
-update public.contacts set delivery_addresses = '["Entrée marchandises, rue de Rome, Tunis"]'
+-- The hotel is delivered at another address than its billing address.
+update public.contacts set delivery_addresses = '["15 rue de Rome, 1000 Tunis"]'
  where id = 'd0000000-0000-4000-8000-000000000101';
 
 -- The hotel buys from the café on the hotel price list.
