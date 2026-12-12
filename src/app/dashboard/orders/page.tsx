@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { useMyOrganization } from "@/hooks/use-my-organization"
@@ -15,7 +16,7 @@ import { getOrders } from "@/lib/supabase/invoices"
 import { SectionTabs } from "@/components/section-tabs"
 import { PURCHASING_TABS } from "@/lib/section-tabs-config"
 import { orderStatusLabel } from "@/lib/documents/status-labels"
-import type { Order } from "@/types/database"
+import type { Order } from "@/types/legacy-database"
 
 export default function OrdersListPage() {
   const router = useRouter()

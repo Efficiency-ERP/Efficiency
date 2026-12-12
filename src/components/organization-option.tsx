@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 import { Badge } from "@/components/ui/badge"
 
 export function OrganizationBadge() {

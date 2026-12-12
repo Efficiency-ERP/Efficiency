@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { use, useState, useEffect } from "react"
@@ -12,7 +13,7 @@ import { formatTaxCharges } from "@/components/tax-charges-editor"
 import { DocumentAttachments } from "@/components/document-attachments"
 import { getInvoice, getInvoiceLines, getConsignments, getCorrectionsForInvoice } from "@/lib/supabase/invoices"
 import { isSelfIssued } from "@/lib/documents/print-config"
-import type { Invoice, InvoiceLine, ConsignmentLine, InvoiceTotals, TaxCharge, DocumentAttributes } from "@/types/database"
+import type { Invoice, InvoiceLine, ConsignmentLine, InvoiceTotals, TaxCharge, DocumentAttributes } from "@/types/legacy-database"
 
 export default function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)

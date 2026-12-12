@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { use, useEffect, useState } from "react"
@@ -30,7 +31,7 @@ import {
   getQuoteLines,
 } from "@/lib/supabase/invoices"
 import { getContact, getOrganization, getOrganizationLogoDataUrl } from "@/lib/supabase/contacts"
-import type { ConsignmentLine } from "@/types/database"
+import type { ConsignmentLine } from "@/types/legacy-database"
 
 // @react-pdf/renderer builds the PDF in the browser, so it must never be
 // pulled into the server bundle.

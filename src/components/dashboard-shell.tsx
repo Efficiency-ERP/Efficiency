@@ -17,7 +17,6 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
-import { ThemeToggle } from "@/components/theme-toggle"
 import { useNavigation } from "@/contexts/navigation-context"
 import { TeamSwitcher } from "@/components/team-switcher"
 import { ContactsProvider } from "@/contexts/contacts-store"
@@ -98,9 +97,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                           ))}
                         </BreadcrumbList>
                       </Breadcrumb>
-                    </div>
-                    <div className="ml-auto px-4">
-                      <ThemeToggle />
                     </div>
                   </header>
                   <main className="p-6">{children}</main>

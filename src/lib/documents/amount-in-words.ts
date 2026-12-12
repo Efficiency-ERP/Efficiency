@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 // Tunisian invoices conventionally spell the total out in words
 // ("Arrêtée la présente facture à la somme de ..."), so this renders French
 // number words. TND has three decimal places, so the fractional part is

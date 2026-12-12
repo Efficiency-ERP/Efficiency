@@ -2,16 +2,18 @@
 
 import React, { useEffect, useMemo, useState, useCallback, useRef } from "react"
 import { useRouter } from "next/navigation"
+import { organizationName } from "@/lib/labels"
 import { createClient, resetClient } from "@/lib/supabase/client"
-import { UserContext, type AppUser, type TenantMembership, type UserContextType } from "./user-context"
-import type { Organization } from "@/types/database"
+import { UserContext, type AppUser, type OrganizationRoles, type TenantMembership, type UserContextType } from "./user-context"
+import type { Language, OrganizationWithContact, Role } from "@/types/database"
 
-const EMPTY_USER: AppUser = { id: "", name: "", email: "", role: "", avatarUrl: undefined }
+const EMPTY_USER: AppUser = { id: "", name: "", email: "", role: "", language: "fr", avatarUrl: undefined }
 
 export function UserProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AppUser>(EMPTY_USER)
-  const [organizations, setOrganizations] = useState<Organization[]>([])
+  const [organizations, setOrganizations] = useState<OrganizationWithContact[]>([])
   const [tenants, setTenants] = useState<TenantMembership[]>([])
+  const [roles, setRoles] = useState<OrganizationRoles>({})
   const [loading, setLoading] = useState(true)
   const router = useRouter()
   const loadIdRef = useRef(0)
@@ -43,69 +45,61 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         id: authUserId,
         name: authUserEmail,
         email: authUserEmail,
-        role: "user",
+        role: "",
+        language: "fr",
         avatarUrl: undefined,
       })
 
-      const [profileResult, orgMembersResult] = await Promise.all([
-        supabase
-          .from("profiles" as never)
-          .select("*" as never)
-          .eq("id", authUserId)
-          .single(),
-        supabase
-          .from("user_tenants" as never)
-          .select("tenant_id, role" as never)
-          .eq("user_id", authUserId),
+      // Row-level security already limits every query to what this user may see.
+      const [profileResult, membershipResult, orgResult, tenantResult] = await Promise.all([
+        supabase.from("users").select("id, full_name, language").eq("id", authUserId).maybeSingle(),
+        supabase.from("memberships").select("tenant_id, organization_id, role").eq("user_id", authUserId),
+        supabase.from("organizations").select("*, contact:contacts!organizations_contact_id_fkey(*)").eq("active", true),
+        supabase.from("tenants").select("id, name"),
       ])
 
       if (myId !== loadIdRef.current) return
 
-      const p = profileResult.data as Record<string, unknown> | null
-      if (p) {
-        setUser({
-          id: p.id as string,
-          name: (p.full_name as string) || authUserEmail,
-          email: (p.email as string) || authUserEmail,
-          role: (p.role as string) || "user",
-          avatarUrl: (p.avatar_url as string) || undefined,
-        })
-      }
+      const memberships = membershipResult.data ?? []
+      const tenantRole = memberships.find((m) => m.organization_id === null)?.role ?? ""
+      const p = profileResult.data
+      setUser({
+        id: authUserId,
+        name: p?.full_name || authUserEmail,
+        email: authUserEmail,
+        role: tenantRole,
+        language: (p?.language as Language) || "fr",
+        avatarUrl: undefined,
+      })
 
-      // Joining a tenant grants access to every org under it, so we look
-      // up organizations by tenant_id rather than a per-org membership list.
-      const tenantMemberships = orgMembersResult.data as Array<{ tenant_id: string; role: string }> | null
-      if (tenantMemberships && tenantMemberships.length > 0) {
-        const tenantIds = tenantMemberships.map((ut) => ut.tenant_id)
-        const [{ data: orgData }, { data: tenantData }] = await Promise.all([
-          supabase
-            .from("organizations" as never)
-            .select("*" as never)
-            .in("tenant_id", tenantIds),
-          supabase
-            .from("tenants" as never)
-            .select("id, name" as never)
-            .in("id", tenantIds),
-        ])
+      const orgs = ((orgResult.data ?? []) as OrganizationWithContact[])
+        .sort((a, b) => organizationName(a).localeCompare(organizationName(b)))
+      setOrganizations(orgs)
 
-        if (myId !== loadIdRef.current) return
-        setOrganizations((orgData as unknown as Organization[]) || [])
-        const names = new Map(((tenantData as unknown as Array<{ id: string; name: string }>) || []).map((t) => [t.id, t.name]))
-        setTenants(tenantMemberships.map((ut) => ({
-          id: ut.tenant_id,
-          name: names.get(ut.tenant_id) || "",
-          role: ut.role === "admin" ? "admin" : "member",
+      const names = new Map((tenantResult.data ?? []).map((t) => [t.id, t.name]))
+      setTenants(memberships
+        .filter((m) => m.organization_id === null && m.role !== "none")
+        .map((m) => ({
+          id: m.tenant_id,
+          name: names.get(m.tenant_id) || "",
+          role: m.role === "admin" ? "admin" : "member",
         })))
-      } else {
-        setOrganizations([])
-        setTenants([])
+
+      // Same rule as private.org_role(): a company membership wins over the group one.
+      const nextRoles: OrganizationRoles = {}
+      for (const o of orgs) {
+        const own = memberships.find((m) => m.organization_id === o.id)
+        const group = memberships.find((m) => m.organization_id === null && m.tenant_id === o.tenant_id)
+        nextRoles[o.id] = ((own ?? group)?.role as Role) ?? "none"
       }
+      setRoles(nextRoles)
     } catch (err) {
       console.error("Failed to load user:", err)
       if (myId !== loadIdRef.current) return
       setUser(EMPTY_USER)
       setOrganizations([])
       setTenants([])
+      setRoles({})
     } finally {
       if (myId === loadIdRef.current) {
         setLoading(false)
@@ -149,23 +143,27 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     user,
     organizations,
     tenants,
+    roles,
     loading,
-    addOrganization: (organization: Organization, tenant?: TenantMembership) => {
+    addOrganization: (organization: OrganizationWithContact, tenant?: TenantMembership) => {
       setOrganizations((prev) => (prev.some((o) => o.id === organization.id) ? prev : [...prev, organization]))
       if (tenant) setTenants((prev) => (prev.some((t) => t.id === tenant.id) ? prev : [...prev, tenant]))
     },
+    updateOrganization: (organization: OrganizationWithContact) => {
+      setOrganizations((prev) => prev.map((o) => (o.id === organization.id ? organization : o)))
+    },
     updateUser: async (patch: Partial<AppUser>) => {
       setUser((prev) => ({ ...prev, ...patch }))
-      if (patch.name || patch.role || patch.avatarUrl) {
+      if (patch.name !== undefined || patch.language !== undefined) {
         const supabase = createClient()
-        await supabase.from("profiles" as never).update({
-          full_name: patch.name,
-          role: patch.role,
-          avatar_url: patch.avatarUrl,
-        } as never).eq("id", user.id)
+        const { error } = await supabase.from("users").update({
+          ...(patch.name !== undefined ? { full_name: patch.name } : {}),
+          ...(patch.language !== undefined ? { language: patch.language } : {}),
+        }).eq("id", user.id)
+        if (error) throw error
       }
     },
-  }), [user, organizations, tenants, loading])
+  }), [user, organizations, tenants, roles, loading])
 
   return <UserContext.Provider value={value}>{children}</UserContext.Provider>
 }

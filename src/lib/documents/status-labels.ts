@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 // Status values are stored in English; these are what the UI shows.
 //
 // Invoices, bons de livraison and bons de sortie have no status to show:

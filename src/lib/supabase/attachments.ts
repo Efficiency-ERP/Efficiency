@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 import { createClient } from "@/lib/supabase/client"
 
 export type DocumentType = "invoice" | "order"

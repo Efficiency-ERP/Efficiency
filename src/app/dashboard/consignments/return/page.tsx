@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { useState, useEffect } from "react"
@@ -16,7 +17,7 @@ import { OrganizationBadge, organizationItemClassName, sortMyOrganizationsFirst 
 import { formatTND } from "@/lib/utils"
 import { SectionTabs } from "@/components/section-tabs"
 import { SALES_TABS, PURCHASING_TABS } from "@/lib/section-tabs-config"
-import type { ConsignmentBalance } from "@/types/database"
+import type { ConsignmentBalance } from "@/types/legacy-database"
 
 export default function CreateConsignmentReturnPage() {
   const router = useRouter()

@@ -4,9 +4,10 @@ import { useUser } from "@/contexts/user-context"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { ROLE_LABELS, organizationName } from "@/lib/labels"
 
 export default function ProfilePage() {
-  const { user, organizations, loading } = useUser()
+  const { user, organizations, roles, loading } = useUser()
 
   if (loading) return <div className="text-muted-foreground">Chargement du profil...</div>
 
@@ -22,7 +23,7 @@ export default function ProfilePage() {
           <div>
             <div className="text-lg font-semibold">{user.name}</div>
             <div className="text-sm text-muted-foreground">{user.email}</div>
-            <Badge className="mt-1">{user.role}</Badge>
+            {user.role && <Badge className="mt-1">{ROLE_LABELS[user.role as keyof typeof ROLE_LABELS] ?? user.role} du groupe</Badge>}
           </div>
         </CardContent>
       </Card>
@@ -32,8 +33,8 @@ export default function ProfilePage() {
           <CardContent className="space-y-2 text-sm">
             {organizations.map((org) => (
               <div key={org.id} className="flex items-center justify-between">
-                <span>{org.name}</span>
-                <Badge variant="secondary">{org.id.slice(0, 8)}...</Badge>
+                <span>{organizationName(org)}</span>
+                <Badge variant="secondary">{ROLE_LABELS[roles[org.id] ?? "none"]}</Badge>
               </div>
             ))}
           </CardContent>

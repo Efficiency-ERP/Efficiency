@@ -1,327 +1,141 @@
 "use client"
 
-import { useMemo, useState, useEffect } from "react"
+// Home. The sales and purchase charts come back with the documents slice;
+// until then it shows the catalogue and contacts at a glance and what is
+// missing, each with a button to fix it.
+import { useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { useArticlesStore } from "@/contexts/articles-store"
+import { useContactsStore } from "@/contexts/contacts-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
-import { formatTND, castJson, withTimeout } from "@/lib/utils"
-import { useRouter } from "next/navigation"
-import SalesBarChart from "@/components/SalesBarChart"
-import { getInvoices, correctionSign, netCashFlow } from "@/lib/supabase/invoices"
-import { getOrders } from "@/lib/supabase/invoices"
-import { getDeliveries } from "@/lib/supabase/invoices"
-import { getIssues } from "@/lib/supabase/invoices"
-import type { Stock, InvoiceTotals, Invoice, Order, Delivery, Issue, InvoiceType } from "@/types/database"
+import { useUser } from "@/contexts/user-context"
+import { getDefaultPrices, getPriceLists } from "@/lib/supabase/articles"
+import { organizationName } from "@/lib/labels"
+import type { PriceList } from "@/types/database"
 
-type Range = "7" | "30" | "90" | "ytd"
-
-function getRangeStartDate(range: Range): Date {
-  const now = new Date()
-  if (range === "ytd") return new Date(now.getFullYear(), 0, 1)
-  const days = Number(range)
-  now.setDate(now.getDate() - days)
-  return now
-}
+type Warning = { key: string; text: string; href: string; action: string }
 
 export default function DashboardHome() {
-  const router = useRouter()
-  const { articles } = useArticlesStore()
+  const { organizations } = useUser()
+  const { contacts, loading: contactsLoading } = useContactsStore()
+  const { articles, loading: articlesLoading } = useArticlesStore()
   const { selectedOrgId, selectedOrgName } = useOrganizationSelection()
-  const [range, setRange] = useState<Range>("30")
+  const [priceLists, setPriceLists] = useState<PriceList[]>([])
+  const [unpriced, setUnpriced] = useState<Record<string, number>>({})
+  const [noDeposit, setNoDeposit] = useState<Record<string, number>>({})
 
-  const [allInvoices, setAllInvoices] = useState<Invoice[]>([])
-  const [allOrders, setAllOrders] = useState<Order[]>([])
-  const [allDeliveries, setAllDeliveries] = useState<Delivery[]>([])
-  const [allIssues, setAllIssues] = useState<Issue[]>([])
-  const [loading, setLoading] = useState(true)
-
-  const isTenant = selectedOrgId === "all"
-  const now = useMemo(() => new Date(), [])
-  const todayStr = useMemo(() => now.toISOString().slice(0, 10), [now])
+  const companies = useMemo(
+    () => organizations.filter((o) => selectedOrgId === "all" || o.id === selectedOrgId),
+    [organizations, selectedOrgId]
+  )
 
   useEffect(() => {
-    const orgId = selectedOrgId !== "all" ? selectedOrgId : undefined
-    const TIMEOUT = 12000
-
+    let cancelled = false
     async function load() {
       try {
-        const results = await Promise.allSettled([
-          withTimeout(getInvoices(orgId), TIMEOUT, "Invoices"),
-          withTimeout(getOrders(orgId), TIMEOUT, "Orders"),
-          withTimeout(getDeliveries(orgId), TIMEOUT, "Deliveries"),
-          withTimeout(getIssues(orgId), TIMEOUT, "Issues"),
-        ])
-        if (results[0].status === "fulfilled") setAllInvoices(results[0].value)
-        if (results[1].status === "fulfilled") setAllOrders(results[1].value)
-        if (results[2].status === "fulfilled") setAllDeliveries(results[2].value)
-        if (results[3].status === "fulfilled") setAllIssues(results[3].value)
+        const lists = await getPriceLists()
+        const counts: Record<string, number> = {}
+        const deposits: Record<string, number> = {}
+        for (const o of companies) {
+          const prices = await getDefaultPrices(o.id)
+          // Consigned articles get their own warning (their price is the deposit).
+          counts[o.id] = articles.filter((a) =>
+            a.active && !a.returnable && (a.organization_id === null || a.organization_id === o.id) && !prices.has(a.id)).length
+          deposits[o.id] = articles.filter((a) =>
+            a.active && a.returnable && (a.organization_id === null || a.organization_id === o.id) && !prices.has(a.id)).length
+        }
+        if (!cancelled) { setPriceLists(lists); setUnpriced(counts); setNoDeposit(deposits) }
       } catch (err) {
-        console.error("Failed to load dashboard data:", err)
-      } finally {
-        setLoading(false)
+        console.error("Failed to load prices:", err)
       }
     }
-    load()
-  }, [selectedOrgId])
+    if (!articlesLoading) load()
+    return () => { cancelled = true }
+  }, [companies, articles, articlesLoading])
 
-  const rangeStart = getRangeStartDate(range)
+  const activeContacts = contacts.filter((c) => c.active)
+  const visibleArticles = articles.filter((a) =>
+    a.active && (selectedOrgId === "all" || a.organization_id === null || a.organization_id === selectedOrgId))
+  const customers = activeContacts.filter((c) => c.roles.includes("customer")).length
+  const suppliers = activeContacts.filter((c) => c.roles.includes("supplier")).length
 
-  const filteredInvoices = useMemo(() =>
-    allInvoices.filter((inv) => new Date(inv.date) >= rangeStart),
-    [allInvoices, rangeStart]
-  )
-
-  const revenueMTD = useMemo(() => {
-    const mtdStart = new Date(now.getFullYear(), now.getMonth(), 1)
-    return filteredInvoices
-      .filter((inv) => new Date(inv.date) >= mtdStart)
-      .reduce((s, inv) => s + netCashFlow(inv), 0)
-  }, [filteredInvoices, now])
-
-  const revenueToday = useMemo(() =>
-    filteredInvoices
-      .filter((inv) => inv.date === todayStr)
-      .reduce((s, inv) => s + netCashFlow(inv), 0),
-    [filteredInvoices, todayStr]
-  )
-
-  const revenueYTD = useMemo(() => {
-    const ytdStart = new Date(now.getFullYear(), 0, 1)
-    return allInvoices
-      .filter((inv) => new Date(inv.date) >= ytdStart)
-      .reduce((s, inv) => s + netCashFlow(inv), 0)
-  }, [allInvoices, now])
-
-  const moneyOutMTD = useMemo(() => {
-    const mtdStart = new Date(now.getFullYear(), now.getMonth(), 1)
-    return filteredInvoices
-      .filter((inv) => new Date(inv.date) >= mtdStart && inv.direction === "out")
-      .reduce((s, inv) => s + correctionSign((inv.subtype as InvoiceType) || "standard") * (castJson<InvoiceTotals>(inv.totals).total_incl_tax || 0), 0)
-  }, [filteredInvoices, now])
-
-  const inCount = filteredInvoices.filter((i) => i.direction === "in").length
-  const outCount = filteredInvoices.filter((i) => i.direction === "out").length
-
-  const taxesMTD = useMemo(() => {
-    const mtdStart = new Date(now.getFullYear(), now.getMonth(), 1)
-    return filteredInvoices
-      .filter((inv) => new Date(inv.date) >= mtdStart)
-      .reduce((s, inv) => s + correctionSign((inv.subtype as InvoiceType) || "standard") * Object.values(castJson<InvoiceTotals>(inv.totals).chargesByKey || {}).reduce((a, b) => a + b, 0), 0)
-  }, [filteredInvoices, now])
-
-  const chartData = useMemo(() => {
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    const currentYear = now.getFullYear()
-    return months.slice(0, 6).map((label, i) => {
-      const monthStart = new Date(currentYear, i, 1)
-      const monthEnd = new Date(currentYear, i + 1, 0)
-      const value = allInvoices
-        .filter((inv) => {
-          const d = new Date(inv.date)
-          return d >= monthStart && d <= monthEnd
-        })
-        .reduce((s, inv) => s + netCashFlow(inv), 0)
-      return { label, value }
+  const warnings: Warning[] = []
+  for (const o of companies) {
+    const name = organizationName(o)
+    if (!o.contact.tax_id) warnings.push({ key: `mf-${o.id}`, text: `${name} : matricule fiscal manquant`, href: `/dashboard/organizations/${o.id}/edit`, action: "Compléter" })
+    const lists = priceLists.filter((l) => l.organization_id === o.id)
+    if (!lists.some((l) => l.is_default)) {
+      warnings.push({ key: `pl-${o.id}`, text: `${name} : aucun tarif par défaut`, href: "/dashboard/price-lists", action: "Créer un tarif" })
+    } else if (unpriced[o.id]) {
+      const list = lists.find((l) => l.is_default)!
+      warnings.push({ key: `np-${o.id}`, text: `${name} : ${unpriced[o.id]} article(s) sans prix dans « ${list.name} »`, href: `/dashboard/price-lists/${list.id}`, action: "Saisir les prix" })
+    }
+    if (noDeposit[o.id]) {
+      warnings.push({ key: `dep-${o.id}`, text: `${name} : consigne sans montant pour ${noDeposit[o.id]} article(s)`, href: "/dashboard/price-lists", action: "Ajouter un prix" })
+    }
+  }
+  const noTaxId = activeContacts.filter((c) =>
+    c.type !== "individual" && !c.tax_id && (c.roles.includes("customer") || c.roles.includes("supplier")))
+  if (noTaxId.length) {
+    warnings.push({
+      key: "contacts-mf",
+      text: `${noTaxId.length} client(s) ou fournisseur(s) sans matricule fiscal${noTaxId.length <= 3 ? ` : ${noTaxId.map((c) => c.display_name).join(", ")}` : ""}`,
+      href: noTaxId.length === 1 ? `/dashboard/contacts/${noTaxId[0].id}/edit` : "/dashboard/contacts",
+      action: "Compléter",
     })
-  }, [allInvoices, now])
+  }
 
-  const chartMax = Math.max(...chartData.map((d) => d.value)) || 1
-
-  const pipelineOrders = allOrders.filter((o) => {
-    const d = new Date(o.date)
-    return d >= rangeStart
-  }).length
-  const pipelineIssues = allIssues.filter((i) => {
-    const d = new Date(i.date)
-    return d >= rangeStart
-  }).length
-  const pipelineDeliveries = allDeliveries.filter((d) => {
-    const dd = new Date(d.date)
-    return dd >= rangeStart
-  }).length
-  const pipelineInvoices = filteredInvoices.length
-
-  const lowStock = useMemo(
-    () => articles.filter((a) => {
-      if (a.type !== "product") return false
-      const stock = castJson<Stock>(a.stock)
-      return stock.onHand < stock.minStock
-    }).slice(0, 6),
-    [articles]
-  )
-
-  if (loading) return <div className="text-muted-foreground">Chargement du tableau de bord...</div>
+  const loading = contactsLoading || articlesLoading
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="text-sm text-muted-foreground">
-          Mode: {isTenant ? "Tenant (all orgs)" : `Organization — ${selectedOrgName ?? selectedOrgId}`}
-        </div>
-        <div className="flex gap-2 items-center">
-          <span className="text-sm">Période</span>
-          <div className="flex gap-1">
-            {(["7", "30", "90", "ytd"] as Range[]).map((r) => (
-              <Button
-                key={r}
-                size="sm"
-                variant={range === r ? "default" : "outline"}
-                onClick={() => setRange(r)}
-              >
-                {r === "ytd" ? "YTD" : `${r}d`}
-              </Button>
-            ))}
-          </div>
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold">Tableau de bord</h1>
+        <p className="text-muted-foreground">{selectedOrgName ?? "Toutes les sociétés"}</p>
       </div>
 
       <div className="grid gap-4 md:grid-cols-4">
-        <Card className="shadow-none border border-border/40 md:col-span-1">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">CA du mois</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-semibold">{formatTND(revenueMTD)}</div>
-          </CardContent>
-        </Card>
-        <Card className="shadow-none border border-border/40 md:col-span-1">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Décaissements (mois en cours)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-semibold text-red-600">{formatTND(moneyOutMTD)}</div>
-          </CardContent>
-        </Card>
-        <Card className="shadow-none border border-border/40 md:col-span-2">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Évolution des ventes</CardTitle>
-            <CardDescription>6 derniers mois TTC</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <SalesBarChart
-              data={chartData.map((d) => ({
-                label: d.label,
-                value: d.value,
-                onClick: () => router.push("/dashboard/invoices"),
-              }))}
-              maxValue={chartMax}
-            />
-          </CardContent>
-        </Card>
+        <Stat title="Sociétés" value={companies.length} href="/dashboard/organizations" />
+        <Stat title="Clients" value={loading ? "…" : customers} href="/dashboard/contacts" />
+        <Stat title="Fournisseurs" value={loading ? "…" : suppliers} href="/dashboard/contacts" />
+        <Stat title="Articles" value={loading ? "…" : visibleArticles.length} href="/dashboard/articles" />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-4">
-        <Card className="shadow-none border border-border/40 md:col-span-1">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">CA du jour</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-semibold">{formatTND(revenueToday)}</div>
-          </CardContent>
-        </Card>
-        <Card className="shadow-none border border-border/40 md:col-span-1">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">CA de l&apos;année</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-semibold">{formatTND(revenueYTD)}</div>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card className="shadow-none border border-border/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Factures</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-sm">
-              In: {inCount} · Out: {outCount}
+      <Card>
+        <CardHeader>
+          <CardTitle>À compléter</CardTitle>
+          <CardDescription>Rien n&apos;est bloquant : ces informations seront utiles pour les ventes et la facturation.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {loading ? (
+            <p className="text-sm text-muted-foreground">Chargement...</p>
+          ) : warnings.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Tout est en ordre.</p>
+          ) : warnings.map((w) => (
+            <div key={w.key} className="flex items-center justify-between gap-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+              <span>{w.text}</span>
+              <Button asChild size="sm" variant="outline"><Link href={w.href}>{w.action}</Link></Button>
             </div>
-            <Separator className="my-2" />
-            <Button variant="outline" size="sm" onClick={() => router.push("/dashboard/invoices")}>
-              Toutes les factures
-            </Button>
-          </CardContent>
-        </Card>
-        <Card className="shadow-none border border-border/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Taxes collectées (mois en cours)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-semibold">{formatTND(taxesMTD)}</div>
-          </CardContent>
-        </Card>
-        <Card className="shadow-none border border-border/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Consignations</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-sm text-muted-foreground">Voir le détail de la facture</div>
-          </CardContent>
-        </Card>
-      </div>
+          ))}
+        </CardContent>
+      </Card>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card className="shadow-none border border-border/40">
-          <CardHeader>
-            <CardTitle>Pipeline ({range === "ytd" ? "YTD" : `${range}d`})</CardTitle>
-            <CardDescription>Commande → Bon de sortie → Livraison → Facture</CardDescription>
-          </CardHeader>
-          <CardContent className="text-sm grid grid-cols-4 gap-2">
-            <div>Commandes<div className="text-xl font-semibold">{pipelineOrders}</div></div>
-            <div>Bons de sortie<div className="text-xl font-semibold">{pipelineIssues}</div></div>
-            <div>Bons de livraison<div className="text-xl font-semibold">{pipelineDeliveries}</div></div>
-            <div>Factures<div className="text-xl font-semibold">{pipelineInvoices}</div></div>
-          </CardContent>
-        </Card>
-        <Card className="shadow-none border border-border/40">
-          <CardHeader>
-            <CardTitle>Alertes de stock bas</CardTitle>
-            <CardDescription>Stock sous le minimum</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {lowStock.length ? (
-              <ul className="text-sm space-y-2">
-                {lowStock.map((a) => (
-                  <li key={a.id} className="flex items-center justify-between">
-                    <span>{a.code} — {a.designation}</span>
-                    <span className="text-muted-foreground">
-                      {castJson<Stock>(a.stock).onHand}/{castJson<Stock>(a.stock).minStock}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="text-sm text-muted-foreground">
-                No low stock —{" "}
-                <button onClick={() => router.push("/dashboard/orders/create?type=supplier")} className="underline">
-                  Créer une commande fournisseur
-                </button>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card className="shadow-none border border-border/40">
-          <CardHeader>
-            <CardTitle>Actions rapides</CardTitle>
-            <CardDescription>Créer des documents</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => router.push("/dashboard/quotes/create")}>Créer un devis</Button>
-            <Button size="sm" variant="outline" onClick={() => router.push("/dashboard/deliveries/create")}>Créer un bon de livraison</Button>
-            <Button size="sm" variant="outline" onClick={() => router.push("/dashboard/issues/create")}>Créer un bon de sortie</Button>
-            <Button size="sm" variant="outline" onClick={() => router.push("/dashboard/orders/create?type=supplier")}>Créer une commande fournisseur</Button>
-            <Button size="sm" variant="outline" onClick={() => router.push("/dashboard/contacts/add")}>Ajouter un contact</Button>
-            <Button size="sm" variant="outline" onClick={() => router.push("/dashboard/articles/add")}>Ajouter un article</Button>
-          </CardContent>
-        </Card>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        Les ventes, achats, factures et le stock reviennent dans les prochaines étapes.
+      </p>
     </div>
+  )
+}
+
+function Stat({ title, value, href }: { title: string; value: number | string; href: string }) {
+  return (
+    <Link href={href}>
+      <Card className="transition-colors hover:bg-muted/50">
+        <CardHeader className="pb-2"><CardDescription>{title}</CardDescription></CardHeader>
+        <CardContent><div className="text-3xl font-bold">{value}</div></CardContent>
+      </Card>
+    </Link>
   )
 }

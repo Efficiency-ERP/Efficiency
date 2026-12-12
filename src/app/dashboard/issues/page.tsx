@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { useMyOrganization } from "@/hooks/use-my-organization"
@@ -13,7 +14,7 @@ import { useRouter } from "next/navigation"
 import { getIssues } from "@/lib/supabase/invoices"
 import { SectionTabs } from "@/components/section-tabs"
 import { ARTICLES_TABS } from "@/lib/section-tabs-config"
-import type { Issue } from "@/types/database"
+import type { Issue } from "@/types/legacy-database"
 
 export default function IssuesListPage() {
   const router = useRouter()

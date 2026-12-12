@@ -1,18 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useTheme } from 'next-themes';
 import { createClient } from '@/lib/supabase/client';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 
 export default function LoginPage() {
-	const { resolvedTheme } = useTheme();
-	const [mounted, setMounted] = useState(false);
-
 	useEffect(() => {
-		setMounted(true);
 		const supabase = createClient();
 		supabase.auth.getClaims().then(({ data }) => {
 			if (data?.claims) window.location.href = '/dashboard';
@@ -24,15 +19,7 @@ export default function LoginPage() {
 			<div className="flex flex-col gap-4 p-6 md:p-10">
 				<div className="flex justify-center gap-2 md:justify-start">
 					<a href="/dashboard" className="flex items-center gap-2 font-medium">
-						{mounted ? (
-							<img
-								src={resolvedTheme === 'dark' ? '/logo_dark.svg' : '/logo.svg'}
-								alt="Efficiency"
-								className="h-6 w-32"
-							/>
-						) : (
-							<span className="text-lg font-bold">Efficiency</span>
-						)}
+						<img src="/logo.svg" alt="Efficiency" className="h-6 w-32" />
 					</a>
 				</div>
 				<div className="flex flex-1 items-center justify-center">

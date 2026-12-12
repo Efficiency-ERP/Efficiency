@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
-import type { PaymentMethod } from "@/types/database"
+import type { PaymentMethod } from "@/types/legacy-database"
 
 export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: "especes", label: "Espèces" },

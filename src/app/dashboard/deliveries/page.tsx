@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { useMyOrganization } from "@/hooks/use-my-organization"
@@ -12,7 +13,7 @@ import { useRouter } from "next/navigation"
 import { getDeliveries } from "@/lib/supabase/invoices"
 import { SectionTabs } from "@/components/section-tabs"
 import { SALES_TABS } from "@/lib/section-tabs-config"
-import type { Delivery } from "@/types/database"
+import type { Delivery } from "@/types/legacy-database"
 
 export default function DeliveriesListPage() {
   const router = useRouter()

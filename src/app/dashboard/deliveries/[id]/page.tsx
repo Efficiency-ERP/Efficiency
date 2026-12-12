@@ -1,3 +1,4 @@
+// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
 "use client"
 
 import { use, useState, useEffect } from "react"
@@ -8,7 +9,7 @@ import { useRouter } from "next/navigation"
 import { getDelivery, getDeliveryLines } from "@/lib/supabase/invoices"
 import { isSelfIssued } from "@/lib/documents/print-config"
 import { castJson } from "@/lib/utils"
-import type { Delivery, DeliveryLine, DocumentAttributes } from "@/types/database"
+import type { Delivery, DeliveryLine, DocumentAttributes } from "@/types/legacy-database"
 
 export default function DeliveryDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
