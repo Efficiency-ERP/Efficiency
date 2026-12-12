@@ -1,8 +1,12 @@
 # Slice 2 — quotes, orders, delivery notes, returns, stock
 
-**Status: UNDER TEST (not locked).** One migration: `supabase/migrations/20261212120000_v1_slice2.sql`. While the
-slice is under test the file is edited in place and preview is rebuilt from it. Once approved it is locked
-(`supabase/migrations/locked.sha256`) and merged into `dev`. Production stays empty until go-live.
+**Status: LOCKED (12 Dec 2026).**
+Database: one migration, `supabase/migrations/20261212120000_v1_slice2.sql`.
+Preview (`wsircykydwezvccabjps`) is built from exactly this file: slice 2 was removed and the final file applied once,
+so its migration list holds `v1_slice1` and `v1_slice2` and the stored statements match the file; the demo data was
+then reloaded. Approved 12 Dec 2026 and merged into `dev`. Production (`yxvtlhgopujigpszqdbt`) stays empty until
+go-live, when it gets the same files in order.
+Pull request: https://github.com/Efficiency-ERP/Efficiency/pull/9
 
 ## Scope
 
