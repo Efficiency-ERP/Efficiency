@@ -1,0 +1,613 @@
+import { createClient } from "@/lib/supabase/client"
+import type {
+  ArticlePackaging, Document, DocumentDelivery, Insert, DocumentFinancials, DocumentLine, DocumentLinePrice,
+  OrganizationArticle, PriceComponent, ReturnableBalance, StockBalance,
+} from "@/types/database"
+import { DOC_TYPES, type DocType } from "@/lib/documents/kinds"
+import type { ProcessDocument, ProcessInput } from "@/lib/documents/process"
+
+// Sales documents (quotes, orders, delivery notes, returns). The database
+// calculates, numbers and moves stock; these functions only read, write drafts
+// and call its actions.
+
+export type ListedDocument = Document & {
+  contact: { display_name: string; legal_name: string } | null
+  financials: { total: number | null } | null
+}
+
+export type FullLine = DocumentLine & { price: DocumentLinePrice | null }
+
+export type FullDocument = {
+  doc: Document
+  lines: FullLine[]
+  components: PriceComponent[]
+  financials: DocumentFinancials | null
+  delivery: (DocumentDelivery & { driver: { display_name: string; phone: string | null } | null }) | null
+}
+
+export type LinkedDocument = {
+  id: string
+  kind: string
+  subtype: string | null
+  number: string | null
+  status: string
+  relation: "source" | "next"       // the document comes from this one / was made from this one
+  type: string
+}
+
+export async function listDocuments(types: DocType[]): Promise<ListedDocument[]> {
+  const supabase = createClient()
+  const first = types[0]
+  let query = supabase
+    .from("documents")
+    .select("*, contact:contacts(display_name, legal_name), financials:document_financials(total)")
+    .eq("kind", first.kind)
+  if (first.subtype) {
+    query = query.in("subtype", types.map((t) => t.subtype).filter((s): s is NonNullable<typeof s> => s !== null))
+  }
+  const { data, error } = await query
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: false })
+  if (error) throw error
+  return (data || []) as unknown as ListedDocument[]
+}
+
+export async function getDocument(id: string): Promise<FullDocument | null> {
+  const supabase = createClient()
+  const { data: doc, error } = await supabase.from("documents").select("*").eq("id", id).maybeSingle()
+  if (error) throw error
+  if (!doc) return null
+  const [lines, components, financials, delivery] = await Promise.all([
+    supabase.from("document_lines").select("*, price:document_line_prices(*)")
+      .eq("document_id", id).order("position").order("created_at"),
+    supabase.from("price_components").select("*").eq("document_id", id).order("sequence").order("created_at"),
+    supabase.from("document_financials").select("*").eq("document_id", id).maybeSingle(),
+    supabase.from("document_deliveries")
+      .select("*, driver:contacts!document_deliveries_driver_contact_id_fkey(display_name, phone)")
+      .eq("document_id", id).maybeSingle(),
+  ])
+  if (lines.error) throw lines.error
+  if (components.error) throw components.error
+  if (financials.error) throw financials.error
+  if (delivery.error) throw delivery.error
+  return {
+    doc,
+    lines: (lines.data || []) as unknown as FullLine[],
+    components: components.data || [],
+    financials: financials.data,
+    delivery: delivery.data as unknown as FullDocument["delivery"],
+  }
+}
+
+type LinkRow = { type: string; other: Pick<Document, "id" | "kind" | "subtype" | "number" | "status"> | null }
+
+export async function getLinkedDocuments(id: string): Promise<LinkedDocument[]> {
+  const supabase = createClient()
+  const cols = "id, kind, subtype, number, status"
+  const [from, to] = await Promise.all([
+    supabase.from("document_links")
+      .select(`type, other:documents!document_links_to_document_id_fkey(${cols})`)
+      .eq("from_document_id", id),
+    supabase.from("document_links")
+      .select(`type, other:documents!document_links_from_document_id_fkey(${cols})`)
+      .eq("to_document_id", id),
+  ])
+  if (from.error) throw from.error
+  if (to.error) throw to.error
+  const rows = (list: unknown, relation: LinkedDocument["relation"]) =>
+    ((list || []) as LinkRow[]).flatMap((r) => (r.other ? [{ ...r.other, relation, type: r.type }] : []))
+  return [...rows(from.data, "source"), ...rows(to.data, "next")]
+}
+
+// Everything the sales overview needs, in three queries: the sales documents (with
+// customer, total and lines), the links between documents, the returnable articles.
+export async function loadSalesProcess(): Promise<ProcessInput> {
+  const supabase = createClient()
+  const [docs, links, articles] = await Promise.all([
+    supabase.from("documents")
+      .select(`id, kind, subtype, status, number, date, created_at, organization_id, contact_id,
+        contact:contacts(display_name, legal_name), financials:document_financials(total),
+        delivery:document_deliveries(delivered_at),
+        lines:document_lines(article_id, packaging_id, quantity)`)
+      .in("kind", ["quote", "order", "stock"]),
+    supabase.from("document_links").select("from_document_id, to_document_id, type"),
+    supabase.from("articles").select("id, returnable, stock_account_number, category:article_categories(stock_account_number)"),
+  ])
+  if (docs.error) throw docs.error
+  if (links.error) throw links.error
+  if (articles.error) throw articles.error
+
+  type Row = {
+    id: string; kind: string; subtype: string | null; status: string; number: string | null
+    date: string; created_at: string; organization_id: string; contact_id: string | null
+    contact: { display_name: string; legal_name: string } | null
+    financials: { total: number | null } | { total: number | null }[] | null
+    delivery: { delivered_at: string | null } | { delivered_at: string | null }[] | null
+    lines: { article_id: string | null; packaging_id: string | null; quantity: number }[]
+  }
+  const salesStock = ["delivery", "client_return", "returnable_back"]
+  const documents: ProcessDocument[] = ((docs.data || []) as unknown as Row[])
+    .filter((d) => d.kind !== "stock" || (d.subtype !== null && salesStock.includes(d.subtype)))
+    .map((d) => {
+      const fin = Array.isArray(d.financials) ? d.financials[0] : d.financials
+      const delivery = Array.isArray(d.delivery) ? d.delivery[0] : d.delivery
+      return {
+        id: d.id, kind: d.kind, subtype: d.subtype, status: d.status, number: d.number,
+        date: d.date, createdAt: d.created_at, organizationId: d.organization_id, contactId: d.contact_id,
+        contactName: d.contact?.display_name || d.contact?.legal_name || "",
+        total: fin?.total === null || fin?.total === undefined ? null : Number(fin.total),
+        deliveredAt: delivery?.delivered_at ?? null,
+        lines: (d.lines || []).map((l) => ({ articleId: l.article_id, packagingId: l.packaging_id, quantity: Number(l.quantity) })),
+      }
+    })
+  return {
+    documents,
+    links: (links.data || []).map((l) => ({ fromId: l.from_document_id, toId: l.to_document_id, type: l.type })),
+    returnableArticleIds: new Set((articles.data || []).filter((a) => a.returnable).map((a) => a.id)),
+    stockedArticleIds: stockedIds((articles.data || []) as unknown as StockRow[]),
+  }
+}
+
+// An article is stocked when its own stock account, or else its category's, is set.
+type StockRow = { id: string; stock_account_number: string | null; category: { stock_account_number: string | null } | null }
+
+const stockedIds = (rows: StockRow[]) =>
+  new Set(rows.filter((a) => (a.stock_account_number ?? a.category?.stock_account_number ?? null) !== null).map((a) => a.id))
+
+// Ids of the stocked articles (the organization_articles view does not expose the category's stock account).
+export async function getStockedArticleIds(): Promise<Set<string>> {
+  const { data, error } = await createClient()
+    .from("articles").select("id, stock_account_number, category:article_categories(stock_account_number)")
+  if (error) throw error
+  return stockedIds((data || []) as unknown as StockRow[])
+}
+
+// What issued delivery notes already took from an order, per article and packaging.
+export const deliveredKey = (articleId: string, packagingId: string | null) => `${articleId}|${packagingId ?? ""}`
+
+export async function getDeliveredQuantities(orderId: string): Promise<Map<string, number>> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from("document_links")
+    .select("delivery:documents!document_links_from_document_id_fkey(status, lines:document_lines(article_id, packaging_id, quantity))")
+    .eq("to_document_id", orderId)
+    .eq("type", "fulfils")
+  if (error) throw error
+  const delivered = new Map<string, number>()
+  type Row = { delivery: { status: string; lines: { article_id: string | null; packaging_id: string | null; quantity: number }[] } | null }
+  for (const r of (data || []) as unknown as Row[]) {
+    if (!r.delivery || r.delivery.status !== "issued") continue
+    for (const l of r.delivery.lines) {
+      if (!l.article_id) continue
+      const k = deliveredKey(l.article_id, l.packaging_id)
+      delivered.set(k, (delivered.get(k) ?? 0) + Number(l.quantity))
+    }
+  }
+  return delivered
+}
+
+// ---- Reference data of the editor ---------------------------------------
+
+export async function getCatalogue(organizationId: string): Promise<OrganizationArticle[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from("organization_articles")
+    .select("*")
+    .eq("viewing_organization_id", organizationId)
+    .eq("active", true)
+    .order("code")
+  if (error) throw error
+  return data || []
+}
+
+export async function getStockBalances(organizationId: string): Promise<StockBalance[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("stock_balances").select("*").eq("organization_id", organizationId)
+  if (error) throw error
+  return data || []
+}
+
+export async function getAllPackagings(): Promise<ArticlePackaging[]> {
+  const { data, error } = await createClient().from("article_packagings").select("*").order("units_per_package")
+  if (error) throw error
+  return data || []
+}
+
+export async function getArticleStock(articleId: string): Promise<StockBalance[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("stock_balances").select("*").eq("article_id", articleId)
+  if (error) throw error
+  return data || []
+}
+
+export async function getReturnableBalances(contactId?: string): Promise<ReturnableBalance[]> {
+  const supabase = createClient()
+  let query = supabase.from("returnable_balances").select("*")
+  if (contactId) query = query.eq("contact_id", contactId)
+  const { data, error } = await query
+  if (error) throw error
+  return data || []
+}
+
+// The price a customer would get for this article, per base unit.
+export async function getDefaultUnitPrice(args: {
+  organizationId: string
+  contactId: string | null
+  articleId: string
+  baseQuantity: number
+  date: string
+}): Promise<number | null> {
+  const supabase = createClient()
+  const { data, error } = await supabase.rpc("default_unit_price", {
+    p_organization: args.organizationId,
+    p_contact: args.contactId as string,           // an empty customer falls back to the default list
+    p_article: args.articleId,
+    p_quantity: args.baseQuantity,
+    p_date: args.date,
+  })
+  if (error) throw error
+  return data === null || data === undefined ? null : Number(data)
+}
+
+// ---- Actions of the database -------------------------------------------
+
+export async function issueDocument(id: string): Promise<string> {
+  const { data, error } = await createClient().rpc("issue_document", { p_document: id })
+  if (error) throw error
+  return data
+}
+
+export async function cancelDocument(id: string): Promise<void> {
+  const { error } = await createClient().rpc("cancel_document", { p_document: id })
+  if (error) throw error
+}
+
+export async function deriveDocument(from: string, target: DocType): Promise<string> {
+  const { data, error } = await createClient().rpc("derive_document", {
+    p_from: from, p_kind: target.kind, p_subtype: target.subtype ?? undefined,
+  })
+  if (error) throw error
+  return data
+}
+
+export async function deleteDraft(id: string): Promise<void> {
+  const { error } = await createClient().from("documents").delete().eq("id", id)
+  if (error) throw error
+}
+
+// A draft of returned crates for a customer, started from the crates screen.
+export async function createReturnableBackDraft(args: {
+  organizationId: string
+  contactId: string
+  articleId: string
+  quantity: number
+}): Promise<string> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from("documents")
+    .insert({
+      organization_id: args.organizationId,
+      kind: DOC_TYPES.returnable_back.kind,
+      subtype: DOC_TYPES.returnable_back.subtype,
+      contact_id: args.contactId,
+    })
+    .select("id")
+    .single()
+  if (error) throw error
+  const { error: lineError } = await supabase
+    .from("document_lines")
+    .insert({ document_id: data.id, position: 0, article_id: args.articleId, quantity: args.quantity })
+  if (lineError) throw lineError
+  return data.id
+}
+
+// Only the given columns are written (the upsert leaves the others as they are).
+export async function saveDelivery(documentId: string, patch: Partial<{
+  driver_contact_id: string | null
+  vehicle: string | null
+  delivery_address: string | null
+  received_by: string | null
+  delivered_at: string | null
+}>): Promise<void> {
+  const { error } = await createClient()
+    .from("document_deliveries")
+    .upsert({ document_id: documentId, ...patch }, { onConflict: "document_id" })
+  if (error) throw error
+}
+
+// ---- Saving a draft -------------------------------------------------------
+
+export type DraftComponentInput = {
+  id: string | null
+  type: "discount" | "charge" | "tax"
+  code: string
+  method: string
+  value: number
+  state: string
+  changed: boolean
+}
+
+export type DraftLineInput = {
+  id: string | null
+  priceId: string | null
+  origArticleId: string | null
+  changed: boolean                 // the line itself (article, packaging, quantity, position)
+  priceChanged: boolean
+  articleId: string | null
+  description: string
+  packagingId: string | null
+  unitId: string | null
+  quantity: number
+  unitPrice: number                // ignored when the document has no price
+  components: DraftComponentInput[]
+}
+
+export type DraftInput = {
+  id: string | null
+  type: DocType
+  organizationId: string
+  currency: string
+  contactId: string | null
+  date: string
+  paymentTerms: string | null
+  paymentTermsChanged: boolean
+  lines: DraftLineInput[]
+  originalLineIds: string[]
+  delivery: {
+    driver_contact_id: string | null
+    vehicle: string | null
+    delivery_address: string | null
+  } | null
+}
+
+// Writes the header, the lines, their prices and components, the payment
+// terms and the transport details of a draft. The database recalculates the
+// totals on each write; the caller re-reads the document afterwards.
+export async function saveDraft(input: DraftInput): Promise<string> {
+  const supabase = createClient()
+  let created: string | null = null
+  try {
+    return await writeDraft(input, (id) => { created = id })
+  } catch (err) {
+    // A document that failed on its first save is not left half-written.
+    if (created) await supabase.from("documents").delete().eq("id", created)
+    throw err
+  }
+}
+
+async function writeDraft(input: DraftInput, onCreated: (id: string) => void): Promise<string> {
+  const supabase = createClient()
+  const { type } = input
+
+  let id = input.id
+  if (id) {
+    const { error } = await supabase.from("documents")
+      .update({ date: input.date, contact_id: input.contactId }).eq("id", id)
+    if (error) throw error
+  } else {
+    const { data, error } = await supabase.from("documents")
+      .insert({
+        organization_id: input.organizationId, kind: type.kind, subtype: type.subtype,
+        date: input.date, contact_id: input.contactId,
+      })
+      .select("id").single()
+    if (error) throw error
+    id = data.id
+    onCreated(id)
+  }
+
+  // A line whose article changed is replaced: its default taxes belong to the old article.
+  const kept = input.lines.filter((l) => l.id && l.origArticleId === l.articleId)
+  const keptIds = new Set(kept.map((l) => l.id))
+  const toDelete = input.originalLineIds.filter((x) => !keptIds.has(x))
+  if (toDelete.length) {
+    const { error } = await supabase.from("document_lines").delete().in("id", toDelete)
+    if (error) throw error
+  }
+
+  const lineIds = new Map<number, string>()
+  const toInsert: Insert<"document_lines">[] = []
+  input.lines.forEach((l, index) => {
+    const row = {
+      document_id: id as string, position: index, article_id: l.articleId, description: l.description,
+      unit_id: l.unitId, quantity: l.quantity, packaging_id: l.packagingId,
+    }
+    if (l.id && keptIds.has(l.id)) {
+      lineIds.set(index, l.id)
+    } else {
+      toInsert.push(row)
+    }
+  })
+
+  for (const [index, lineId] of lineIds) {
+    const l = input.lines[index]
+    if (!l.changed) continue
+    const { error } = await supabase.from("document_lines").update({
+      position: index, article_id: l.articleId, description: l.description,
+      unit_id: l.unitId, quantity: l.quantity, packaging_id: l.packagingId,
+    }).eq("id", lineId)
+    if (error) throw error
+  }
+
+  if (toInsert.length) {
+    const { data, error } = await supabase.from("document_lines")
+      .insert(toInsert)
+      .select("id, position")
+    if (error) throw error
+    for (const r of data || []) lineIds.set(r.position, r.id)
+  }
+
+  if (type.priced) {
+    for (const [index, lineId] of lineIds) {
+      const l = input.lines[index]
+      const isNew = !(l.id && keptIds.has(l.id))
+      if (isNew || !l.priceId) {
+        const { error } = await supabase.from("document_line_prices").insert({ line_id: lineId, unit_price: l.unitPrice })
+        if (error) throw error
+      } else if (l.priceChanged) {
+        const { error } = await supabase.from("document_line_prices").update({ unit_price: l.unitPrice }).eq("id", l.priceId)
+        if (error) throw error
+      }
+    }
+  }
+
+  if (type.calculated) {
+    for (const [index, lineId] of lineIds) {
+      const l = input.lines[index]
+      if (!(l.id && keptIds.has(l.id))) continue
+      for (const c of l.components) {
+        if (c.id && c.changed) {
+          const { error } = await supabase.from("price_components").update({ value: c.value, state: c.state }).eq("id", c.id)
+          if (error) throw error
+        } else if (!c.id) {
+          const { error } = await supabase.from("price_components").insert({
+            document_id: id as string, line_id: lineId, type: c.type, code: c.code, method: c.method,
+            value: c.value, state: c.state, origin: "user", sequence: 10,
+          })
+          if (error) throw error
+        }
+      }
+    }
+
+    if (input.paymentTermsChanged) {
+      const { data: existing, error } = await supabase.from("document_financials")
+        .select("id").eq("document_id", id).maybeSingle()
+      if (error) throw error
+      const res = existing
+        ? await supabase.from("document_financials").update({ payment_terms: input.paymentTerms }).eq("id", existing.id)
+        : await supabase.from("document_financials")
+          .insert({ document_id: id, currency: input.currency, payment_terms: input.paymentTerms })
+      if (res.error) throw res.error
+    }
+  }
+
+  if (input.delivery) await saveDelivery(id, input.delivery)
+  return id
+}
+
+// ---- Stock screen: balances, journal, adjustments --------------------------
+
+export async function getAllStockBalances(): Promise<StockBalance[]> {
+  const { data, error } = await createClient().from("stock_balances").select("*")
+  if (error) throw error
+  return data || []
+}
+
+export const STOCK_PAGE_SIZE = 100
+
+export type ListedMovement = {
+  id: string
+  date: string
+  organization_id: string
+  article_id: string
+  quantity: number
+  unit_cost: number
+  value: number
+  quantity_after: number
+  average_cost_after: number
+  reason: string
+  created_at: string
+  article: { code: string; name: string } | null
+  contact: { display_name: string; legal_name: string } | null
+  document: Pick<Document, "id" | "kind" | "subtype" | "number" | "status"> | null
+  line: { direction: string | null } | null
+}
+
+export async function listStockMovements(args: {
+  organizationId: string | null      // null = every company the user can see
+  articleId: string | null
+  reason: string | null
+  from: string | null
+  to: string | null
+  page: number                       // from 0
+  pageSize?: number                  // defaults to STOCK_PAGE_SIZE
+}): Promise<{ rows: ListedMovement[]; total: number }> {
+  let query = createClient()
+    .from("stock_movements")
+    .select(`*, article:articles(code, name), contact:contacts(display_name, legal_name),
+      document:documents(id, kind, subtype, number, status), line:document_lines(direction)`, { count: "exact" })
+  if (args.organizationId) query = query.eq("organization_id", args.organizationId)
+  if (args.articleId) query = query.eq("article_id", args.articleId)
+  if (args.reason) query = query.eq("reason", args.reason)
+  if (args.from) query = query.gte("date", args.from)
+  if (args.to) query = query.lte("date", args.to)
+  const size = args.pageSize ?? STOCK_PAGE_SIZE
+  const start = args.page * size
+  const { data, error, count } = await query
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: false })
+    .range(start, start + size - 1)
+  if (error) throw error
+  return { rows: (data || []) as unknown as ListedMovement[], total: count ?? 0 }
+}
+
+export type ListedAdjustment = Document & { lines: { id: string }[] }
+
+export async function listAdjustments(): Promise<ListedAdjustment[]> {
+  const { data, error } = await createClient()
+    .from("documents")
+    .select("*, lines:document_lines(id)")
+    .eq("kind", "stock")
+    .eq("subtype", "correction")
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: false })
+  if (error) throw error
+  return (data || []) as unknown as ListedAdjustment[]
+}
+
+export type AdjustmentLineInput = {
+  articleId: string
+  unitId: string | null
+  direction: "in" | "out"
+  quantity: number                   // base unit
+  unitCost: number | null            // "in" lines only, per base unit
+}
+
+// Writes an adjustment draft: the header, then its lines (replaced as a whole)
+// and, for goods coming in, the cost they enter at.
+export async function saveAdjustment(input: {
+  id: string | null
+  organizationId: string
+  date: string
+  lines: AdjustmentLineInput[]
+}): Promise<string> {
+  const supabase = createClient()
+  let id = input.id
+  let created = false
+  try {
+    if (id) {
+      const { error } = await supabase.from("documents").update({ date: input.date }).eq("id", id)
+      if (error) throw error
+      const { error: delError } = await supabase.from("document_lines").delete().eq("document_id", id)
+      if (delError) throw delError
+    } else {
+      const { data, error } = await supabase.from("documents")
+        .insert({ organization_id: input.organizationId, kind: "stock", subtype: "correction", date: input.date })
+        .select("id").single()
+      if (error) throw error
+      id = data.id
+      created = true
+    }
+    if (input.lines.length) {
+      const { data, error } = await supabase.from("document_lines")
+        .insert(input.lines.map((l, position) => ({
+          document_id: id as string, position, article_id: l.articleId, unit_id: l.unitId,
+          quantity: l.quantity, direction: l.direction,
+        })))
+        .select("id, position")
+      if (error) throw error
+      const prices = (data || []).flatMap((r) => {
+        const l = input.lines[r.position]
+        return l.direction === "in" && l.unitCost !== null ? [{ line_id: r.id, unit_price: l.unitCost }] : []
+      })
+      if (prices.length) {
+        const { error: priceError } = await supabase.from("document_line_prices").insert(prices)
+        if (priceError) throw priceError
+      }
+    }
+    return id as string
+  } catch (err) {
+    if (created && id) await supabase.from("documents").delete().eq("id", id)
+    throw err
+  }
+}

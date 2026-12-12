@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useRouter } from "next/navigation"
+import { ContactReturnablesCard } from "@/components/contact-returnables-card"
 import { ContactTermsCard } from "@/components/contact-terms-card"
 import { CONTACT_ROLE_LABELS, CONTACT_TYPE_LABELS, label } from "@/lib/labels"
 import type { BankAccount, ContactPerson } from "@/types/database"
@@ -88,6 +89,7 @@ export default function ContactSummaryPage({ params }: { params: Promise<{ id: s
         </Card>
       </div>
 
+      <ContactReturnablesCard contactId={id} />
       <ContactTermsCard contactId={id} />
     </div>
   )

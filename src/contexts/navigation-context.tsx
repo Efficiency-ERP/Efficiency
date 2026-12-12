@@ -1,7 +1,7 @@
 "use client"
 
 import React, { createContext, useContext } from "react"
-import { Home, FileText, FileSignature, Users, Newspaper, ShoppingCart } from "lucide-react"
+import { Home, FileText, FileSignature, Users, Newspaper, ShoppingCart, Warehouse } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { isLegacyRoute } from "@/lib/v1-scope"
 
@@ -25,8 +25,8 @@ export interface NavigationContextType {
 const NavigationContext = createContext<NavigationContextType | undefined>(undefined)
 
 // Each of Sales/Purchasing/Articles is one sidebar row landing on its first
-// tab; the sibling pages within it (Quotes/Deliveries/Consignments under
-// Sales, Orders/Consignments under Purchasing, Articles/Stock/Issues under
+// tab; the sibling pages within it (Quotes/Orders/Deliveries/Returns/Crates under
+// Sales, Orders/Consignments under Purchasing, Prices/Categories under
 // Articles) are reached via the SectionTabs strip at the top of each page,
 // not as separate sidebar entries — Invoices stays flat since it's shared
 // by both flows, not owned by either side.
@@ -40,7 +40,9 @@ const allNavigationItems: NavigationItem[] = [
     title: "Ventes",
     url: "/dashboard/sales",
     icon: FileSignature,
-    activePaths: ["/dashboard/quotes", "/dashboard/deliveries"],
+    activePaths: [
+      "/dashboard/quotes", "/dashboard/sales-orders", "/dashboard/deliveries", "/dashboard/returns", "/dashboard/consignments",
+    ],
   },
   {
     title: "Achats",
@@ -62,7 +64,13 @@ const allNavigationItems: NavigationItem[] = [
     title: "Articles",
     url: "/dashboard/articles",
     icon: Newspaper,
-    activePaths: ["/dashboard/price-lists", "/dashboard/article-categories", "/dashboard/stock", "/dashboard/issues"],
+    activePaths: ["/dashboard/price-lists", "/dashboard/article-categories"],
+  },
+  {
+    title: "Stock",
+    url: "/dashboard/stock",
+    icon: Warehouse,
+    activePaths: ["/dashboard/stock"],
   },
 ]
 
@@ -96,12 +104,20 @@ function generateBreadcrumbs(path: string): Array<{ label: string; href: string;
 
   const pathSegments = path.split("/").filter(Boolean)
 
-  if (pathSegments.includes("quotes")) {
+  if (pathSegments.includes("sales")) {
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: true })
+  } else if (pathSegments.includes("quotes")) {
     breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Devis", href: "/dashboard/quotes", isLast: true })
+  } else if (pathSegments.includes("sales-orders")) {
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
+    breadcrumbs.push({ label: "Commandes", href: "/dashboard/sales-orders", isLast: true })
   } else if (pathSegments.includes("deliveries")) {
     breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Bons de livraison", href: "/dashboard/deliveries", isLast: true })
+  } else if (pathSegments.includes("returns")) {
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
+    breadcrumbs.push({ label: "Retours", href: "/dashboard/returns", isLast: true })
   } else if (pathSegments.includes("orders")) {
     breadcrumbs.push({ label: "Achats", href: "/dashboard/purchasing", isLast: false })
     breadcrumbs.push({ label: "Commandes", href: "/dashboard/orders", isLast: true })
@@ -118,12 +134,17 @@ function generateBreadcrumbs(path: string): Array<{ label: string; href: string;
   } else if (pathSegments.includes("articles")) {
     breadcrumbs.push({ label: "Articles", href: "/dashboard/articles", isLast: true })
   } else if (pathSegments.includes("stock")) {
-    breadcrumbs.push({ label: "Articles", href: "/dashboard/articles", isLast: false })
-    breadcrumbs.push({ label: "Stock", href: "/dashboard/stock", isLast: true })
+    if (pathSegments.includes("adjustments")) {
+      breadcrumbs.push({ label: "Stock", href: "/dashboard/stock", isLast: false })
+      breadcrumbs.push({ label: "Ajustements", href: "/dashboard/stock?tab=ajustements", isLast: true })
+    } else {
+      breadcrumbs.push({ label: "Stock", href: "/dashboard/stock", isLast: true })
+    }
   } else if (pathSegments.includes("issues")) {
     breadcrumbs.push({ label: "Articles", href: "/dashboard/articles", isLast: false })
     breadcrumbs.push({ label: "Entrées / Sorties", href: "/dashboard/issues", isLast: true })
   } else if (pathSegments.includes("consignments")) {
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Consignations", href: "/dashboard/consignments", isLast: true })
   } else if (pathSegments.includes("profile")) {
     breadcrumbs.push({ label: "Profil", href: "/dashboard/profile", isLast: true })
