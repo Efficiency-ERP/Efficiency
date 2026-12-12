@@ -673,7 +673,9 @@ begin
   if v_q > 0 then
     if p_quantity < 0 then
       v_v   := b.value + v_value;
-      v_avg := b.average_cost;
+      -- out at average cost leaves it unchanged; out at another cost (an
+      -- entry being reversed) moves it back
+      v_avg := case when p_cost is null then b.average_cost else round(v_v / v_q, 3) end;
     else
       v_v   := b.value + v_value;
       v_avg := round(v_v / v_q, 3);

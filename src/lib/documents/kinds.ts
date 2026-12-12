@@ -3,12 +3,12 @@
 // route, labels and rules (calculated or not, priced or not).
 import type { Document } from "@/types/database"
 
-export type DocTypeKey = "quote" | "order" | "delivery" | "client_return" | "returnable_back"
+export type DocTypeKey = "quote" | "order" | "delivery" | "client_return" | "returnable_back" | "correction"
 
 export type DocType = {
   key: DocTypeKey
   kind: "quote" | "order" | "stock"
-  subtype: "delivery" | "client_return" | "returnable_back" | null
+  subtype: "delivery" | "client_return" | "returnable_back" | "correction" | null
   route: string          // list route, e.g. /dashboard/quotes
   title: string          // plural, for lists
   singular: string
@@ -44,6 +44,11 @@ export const DOC_TYPES: Record<DocTypeKey, DocType> = {
     title: "Retours", singular: "Retour de casiers", newLabel: "Retour de casiers",
     calculated: false, priced: false, issuedLabel: "Confirmé",
   },
+  correction: {
+    key: "correction", kind: "stock", subtype: "correction", route: "/dashboard/stock/adjustments",
+    title: "Ajustements de stock", singular: "Ajustement de stock", newLabel: "Nouvel ajustement",
+    calculated: false, priced: false, issuedLabel: "Émis",
+  },
 }
 
 export function docTypeOf(d: Pick<Document, "kind" | "subtype">): DocType {
@@ -51,6 +56,7 @@ export function docTypeOf(d: Pick<Document, "kind" | "subtype">): DocType {
   if (d.kind === "order") return DOC_TYPES.order
   if (d.subtype === "client_return") return DOC_TYPES.client_return
   if (d.subtype === "returnable_back") return DOC_TYPES.returnable_back
+  if (d.subtype === "correction") return DOC_TYPES.correction
   return DOC_TYPES.delivery
 }
 

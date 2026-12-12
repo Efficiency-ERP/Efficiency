@@ -8,7 +8,6 @@ export const LEGACY_ROUTES = [
   "/dashboard/invoices",
   "/dashboard/orders",
   "/dashboard/issues",
-  "/dashboard/stock",
   "/dashboard/organizations/add",
   "/documents",
 ] as const

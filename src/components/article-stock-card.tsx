@@ -2,6 +2,7 @@
 
 // Read-only stock of one article in each company the user can see.
 import { useEffect, useState } from "react"
+import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
@@ -42,6 +43,9 @@ export function ArticleStockCard({ article }: { article: ArticleWithTaxes }) {
             </div>
           )
         })}
+        <Link className="underline hover:no-underline" href={`/dashboard/stock?tab=mouvements&article=${article.id}`}>
+          Voir les mouvements
+        </Link>
       </CardContent>
     </Card>
   )
