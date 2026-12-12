@@ -26,6 +26,8 @@ function documentErrorMessage(message: string | undefined): string | null {
   if (m.includes("only a draft can be deleted")) return "Seul un brouillon peut être supprimé"
   if (m.includes("cannot be changed")) return "Un document émis ou annulé ne peut plus être modifié"
   if (m.includes("documents: already cancelled")) return "Ce document est déjà annulé"
+  if (m.includes("a draft is deleted, not cancelled")) return "Un brouillon se supprime, il ne s'annule pas"
+  if (m.includes("cancel the delivery notes of this order first")) return "Annulez d'abord les bons de livraison de cette commande"
   if (m.includes("only an issued document can be continued")) return "Seul un document émis peut être poursuivi"
   if (m.includes("nothing to copy")) return "Rien à reprendre sur ce document (tout est déjà livré ou aucune ligne ne convient)"
   if (m.includes("documents: not found")) return "Document introuvable"

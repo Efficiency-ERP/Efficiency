@@ -105,6 +105,9 @@ values
   ('d0000000-0000-4000-8000-000000000203','d0000000-0000-4000-8000-000000000001','company','Torréfaction Carthage SARL','Torréfaction Carthage','6666666/G/M/000','Ben Arous','+216 71 200 203',null,'[]'),
   ('d0000000-0000-4000-8000-000000000204','d0000000-0000-4000-8000-000000000001','company','Laiterie Centrale SA','Laiterie Centrale','7777777/H/M/000','Mateur','+216 72 200 204',null,'[]'),
   ('d0000000-0000-4000-8000-000000000301','d0000000-0000-4000-8000-000000000001','company','Immobilière Lac SA','Immobilière Lac','8888888/I/M/000','Les Berges du Lac','+216 71 300 301',null,'[]'),
+  ('d0000000-0000-4000-8000-000000000105','d0000000-0000-4000-8000-000000000001','company','Épicerie Ben Salah SUARL','Épicerie Ben Salah','1212121/K/M/000','Rue Charles de Gaulle, Tunis','+216 71 100 105',null,'[]'),
+  ('d0000000-0000-4000-8000-000000000106','d0000000-0000-4000-8000-000000000001','company','Snack Le Coin SARL','Snack Le Coin','1313131/L/M/000','Avenue de Paris, Tunis','+216 71 100 106',null,'[]'),
+  ('d0000000-0000-4000-8000-000000000107','d0000000-0000-4000-8000-000000000001','company','Clinique Les Oliviers SA','Clinique Les Oliviers','1414141/M/M/000','El Menzah, Tunis','+216 71 100 107','achats@oliviers.demo','[]'),
   ('d0000000-0000-4000-8000-000000000151','d0000000-0000-4000-8000-000000000001','individual','Hédi Gharbi','Hédi Gharbi (chauffeur)',null,'Tunis','+216 98 400 401',null,'[]'),
   ('d0000000-0000-4000-8000-000000000152','d0000000-0000-4000-8000-000000000001','company','Transports Rapides SARL','Transports Rapides','9999999/J/M/000','Zone industrielle, Ben Arous','+216 71 400 402',null,'[]');
 
@@ -113,6 +116,9 @@ insert into public.contact_roles (contact_id, role) values
   ('d0000000-0000-4000-8000-000000000102','customer'),
   ('d0000000-0000-4000-8000-000000000103','customer'),
   ('d0000000-0000-4000-8000-000000000104','customer'),
+  ('d0000000-0000-4000-8000-000000000105','customer'),
+  ('d0000000-0000-4000-8000-000000000106','customer'),
+  ('d0000000-0000-4000-8000-000000000107','customer'),
   ('d0000000-0000-4000-8000-000000000201','supplier'),
   ('d0000000-0000-4000-8000-000000000202','supplier'),
   ('d0000000-0000-4000-8000-000000000203','supplier'),
@@ -230,10 +236,10 @@ update public.contact_terms set price_list_id = 'd0000000-0000-4000-8000-0000000
 select set_config('request.jwt.claim.sub', 'd0000000-0000-4000-8000-0000000000a1', false),
        set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-0000000000a1","role":"authenticated"}', false);
 
--- Opening stock: one correction (in) per company on the 1st of the month, at cost.
+-- Opening stock: one correction (in) per company 30 days ago, at cost.
 insert into public.documents (id, organization_id, kind, subtype, date) values
-  ('d0000000-0000-4000-8000-000000000801','d0000000-0000-4000-8000-0000000000c1','stock','correction', date_trunc('month', current_date)::date),
-  ('d0000000-0000-4000-8000-000000000802','d0000000-0000-4000-8000-0000000000c2','stock','correction', date_trunc('month', current_date)::date);
+  ('d0000000-0000-4000-8000-000000000801','d0000000-0000-4000-8000-0000000000c1','stock','correction', current_date - 30),
+  ('d0000000-0000-4000-8000-000000000802','d0000000-0000-4000-8000-0000000000c2','stock','correction', current_date - 30);
 insert into public.document_lines (id, document_id, position, article_id, quantity, direction)
 select v.id::uuid, v.doc::uuid, v.pos, v.art::uuid, v.qty, 'in'
 from (values
@@ -257,19 +263,179 @@ from (values
 select public.issue_document('d0000000-0000-4000-8000-000000000801'),
        public.issue_document('d0000000-0000-4000-8000-000000000802');
 
--- An issued quote from the café to the hotel (2 crates of soda + the crates), ready to become an order.
-insert into public.documents (id, organization_id, kind, contact_id) values
-  ('d0000000-0000-4000-8000-000000000851','d0000000-0000-4000-8000-0000000000c1','quote','d0000000-0000-4000-8000-000000000101');
-insert into public.document_financials (document_id, payment_terms) values
-  ('d0000000-0000-4000-8000-000000000851', 'Paiement à 30 jours, par virement');
-insert into public.document_lines (id, document_id, position, article_id, quantity, packaging_id) values
-  ('d0000000-0000-4000-8000-000000000861','d0000000-0000-4000-8000-000000000851',1,'d0000000-0000-4000-8000-000000000502',2,'d0000000-0000-4000-8000-000000000602'),
-  ('d0000000-0000-4000-8000-000000000862','d0000000-0000-4000-8000-000000000851',2,'d0000000-0000-4000-8000-000000000503',2,null),
-  ('d0000000-0000-4000-8000-000000000863','d0000000-0000-4000-8000-000000000851',3,'d0000000-0000-4000-8000-000000000501',12,'d0000000-0000-4000-8000-000000000601');
-insert into public.document_line_prices (line_id, unit_price)
-select l.id, public.default_unit_price(d.organization_id, d.contact_id, l.article_id, l.base_quantity, d.date)
-  from public.document_lines l join public.documents d on d.id = l.document_id
- where l.document_id = 'd0000000-0000-4000-8000-000000000851';
-select public.issue_document('d0000000-0000-4000-8000-000000000851');
+-- ---- test scenarios: one customer per situation of the sales pipeline ----
+-- Created and issued in date order (numbers and stock movements must follow
+-- the calendar). Cancellations come last: they are dated today.
+--   S1  Dar Zarrouk        quote sent 12 days ago, no answer      → Devis en attente
+--   S2  Municipalité       quote refused                          → Perdu
+--   S3  Clinique           order received, nothing delivered      → À livrer
+--   S4  Hôtel (2nd sale)   order half delivered, 1 crate out      → À livrer
+--   S5  Épicerie           delivered, part of it returned damaged → À facturer
+--   S6  Hôtel (El Wafa)    catering hours only, no delivery       → À facturer
+--   S7  Snack              counter delivery note, not confirmed   → Livraison à confirmer
+--   S8  Laiterie           delivery note cancelled                → À livrer again, stock back
+--   S9  Épicerie           customer return of damaged soda        (in S5)
+--   S10 Leila              draft quote                            → Brouillon
+--   S11 Snack              delivery beyond stock                  → negative water stock
+--   S12 Hôtel (1st sale)   delivered and confirmed, crates back   → À facturer
+--   Crates: the hotel returns 3 crates in one go; 2 settle S12, 1 goes to S4.
+create function pg_temp.doc(p_org uuid, p_kind text, p_sub text, p_contact uuid, p_date date)
+returns uuid language sql as $$
+  insert into public.documents (organization_id, kind, subtype, contact_id, date)
+  values (p_org, p_kind, p_sub, p_contact, p_date) returning id
+$$;
+-- A line at the customer's default price (quotes, orders and delivery notes hold a price).
+create function pg_temp.line(p_doc uuid, p_pos int, p_article uuid, p_qty numeric, p_pack uuid default null)
+returns uuid language plpgsql as $$
+declare v uuid; d public.documents;
+begin
+  select * into d from public.documents where id = p_doc;
+  insert into public.document_lines (document_id, position, article_id, quantity, packaging_id)
+  values (p_doc, p_pos, p_article, p_qty, p_pack) returning id into v;
+  if d.kind in ('quote','order') or d.subtype in ('delivery','client_return') then
+    insert into public.document_line_prices (line_id, unit_price)
+    select v, coalesce(public.default_unit_price(d.organization_id, d.contact_id, p_article, l.base_quantity, d.date), 0)
+      from public.document_lines l where l.id = v;
+  end if;
+  return v;
+end $$;
+-- Continue a document into a draft dated p_date.
+create function pg_temp.next(p_from uuid, p_kind text, p_sub text, p_date date)
+returns uuid language plpgsql as $$
+declare v uuid;
+begin
+  v := public.derive_document(p_from, p_kind, p_sub);
+  update public.documents set date = p_date where id = v;
+  return v;
+end $$;
+create function pg_temp.deliver(p_doc uuid, p_driver uuid, p_at timestamptz, p_by text)
+returns void language sql as $$
+  insert into public.document_deliveries (document_id, delivery_address, driver_contact_id, delivered_at, received_by)
+  select p_doc, coalesce(c.delivery_addresses->>0, c.billing_address), p_driver, p_at, p_by
+    from public.documents d join public.contacts c on c.id = d.contact_id where d.id = p_doc
+$$;
+
+do $$
+declare
+  cafe   uuid := 'd0000000-0000-4000-8000-0000000000c1';
+  wafa   uuid := 'd0000000-0000-4000-8000-0000000000c2';
+  hotel  uuid := 'd0000000-0000-4000-8000-000000000101';
+  zarr   uuid := 'd0000000-0000-4000-8000-000000000102';
+  leila  uuid := 'd0000000-0000-4000-8000-000000000103';
+  muni   uuid := 'd0000000-0000-4000-8000-000000000104';
+  epic   uuid := 'd0000000-0000-4000-8000-000000000105';
+  snack  uuid := 'd0000000-0000-4000-8000-000000000106';
+  clin   uuid := 'd0000000-0000-4000-8000-000000000107';
+  lait   uuid := 'd0000000-0000-4000-8000-000000000204';
+  hedi   uuid := 'd0000000-0000-4000-8000-000000000151';
+  trans  uuid := 'd0000000-0000-4000-8000-000000000152';
+  eau    uuid := 'd0000000-0000-4000-8000-000000000501';
+  soda   uuid := 'd0000000-0000-4000-8000-000000000502';
+  crate  uuid := 'd0000000-0000-4000-8000-000000000503';
+  cappu  uuid := 'd0000000-0000-4000-8000-000000000510';
+  croiss uuid := 'd0000000-0000-4000-8000-000000000508';
+  traiteur uuid := 'd0000000-0000-4000-8000-000000000512';
+  pack6  uuid := 'd0000000-0000-4000-8000-000000000601';
+  case24 uuid := 'd0000000-0000-4000-8000-000000000602';
+  t date := current_date;
+  q uuid; o uuid; bl uuid; x uuid;
+  s2 uuid; s4o uuid; s8bl uuid;
+begin
+  -- d-12  S1: quote to Dar Zarrouk, no answer yet
+  q := pg_temp.doc(cafe, 'quote', null, zarr, t - 12);
+  perform pg_temp.line(q, 1, soda, 2, case24); perform pg_temp.line(q, 2, crate, 2);
+  perform pg_temp.line(q, 3, eau, 10, pack6);
+  perform public.issue_document(q);
+
+  -- d-11  S12: the hotel's first order (no quote)
+  o := pg_temp.doc(cafe, 'order', null, hotel, t - 11);
+  perform pg_temp.line(o, 1, soda, 2, case24); perform pg_temp.line(o, 2, crate, 2);
+  perform public.issue_document(o);
+
+  -- d-10  S2: quote to the municipality (refused at the end)
+  s2 := pg_temp.doc(cafe, 'quote', null, muni, t - 10);
+  perform pg_temp.line(s2, 1, eau, 20, pack6);
+  perform public.issue_document(s2);
+  --       S12: delivered in full by Hédi, confirmed
+  bl := pg_temp.next(o, 'stock', 'delivery', t - 10);
+  perform public.issue_document(bl);
+  perform pg_temp.deliver(bl, hedi, (t - 10) + time '10:30', 'Sami Ben Ali');
+
+  -- d-9   S3: quote to the clinic
+  q := pg_temp.doc(cafe, 'quote', null, clin, t - 9);
+  perform pg_temp.line(q, 1, eau, 30, pack6);
+  perform public.issue_document(q);
+
+  -- d-8   S3: the clinic orders; S4: second quote to the hotel
+  o := pg_temp.next(q, 'order', null, t - 8);
+  perform public.issue_document(o);
+  q := pg_temp.doc(cafe, 'quote', null, hotel, t - 8);
+  perform pg_temp.line(q, 1, soda, 3, case24); perform pg_temp.line(q, 2, crate, 3);
+  perform pg_temp.line(q, 3, eau, 12, pack6);
+  perform public.issue_document(q);
+
+  -- d-7   S4: the hotel orders
+  s4o := pg_temp.next(q, 'order', null, t - 7);
+  perform public.issue_document(s4o);
+
+  -- d-6   S4: first delivery, 2 of 3 cases (and 2 crates), no water yet
+  bl := pg_temp.next(s4o, 'stock', 'delivery', t - 6);
+  update public.document_lines set quantity = 2 where document_id = bl and article_id in (soda, crate);
+  delete from public.document_lines where document_id = bl and article_id = eau;
+  perform public.issue_document(bl);
+  perform pg_temp.deliver(bl, hedi, (t - 6) + time '09:15', 'Sami Ben Ali');
+  --       S5: the grocery orders directly
+  o := pg_temp.doc(cafe, 'order', null, epic, t - 6);
+  perform pg_temp.line(o, 1, soda, 3, case24); perform pg_temp.line(o, 2, crate, 3);
+  perform pg_temp.line(o, 3, eau, 10, pack6);
+  perform public.issue_document(o);
+
+  -- d-5   S5: delivered in full by the carrier, confirmed
+  bl := pg_temp.next(o, 'stock', 'delivery', t - 5);
+  perform public.issue_document(bl);
+  perform pg_temp.deliver(bl, trans, (t - 5) + time '14:00', 'M. Ben Salah');
+  x := bl;
+  --       S6: El Wafa sells catering hours to the hotel (a service: nothing to deliver)
+  o := pg_temp.doc(wafa, 'order', null, hotel, t - 5);
+  perform pg_temp.line(o, 1, traiteur, 4);
+  perform public.issue_document(o);
+
+  -- d-4   S7: counter delivery note to the snack, not confirmed yet
+  bl := pg_temp.doc(cafe, 'stock', 'delivery', snack, t - 4);
+  perform pg_temp.line(bl, 1, soda, 1, case24); perform pg_temp.line(bl, 2, crate, 1);
+  perform public.issue_document(bl);
+  perform pg_temp.deliver(bl, hedi, null, null);
+  --       S8: the dairy orders water
+  o := pg_temp.doc(cafe, 'order', null, lait, t - 4);
+  perform pg_temp.line(o, 1, eau, 6, pack6);
+  perform public.issue_document(o);
+
+  -- d-3   S8: delivery note (cancelled at the end)
+  s8bl := pg_temp.next(o, 'stock', 'delivery', t - 3);
+  perform public.issue_document(s8bl);
+
+  -- d-2   S9: the grocery returns 6 damaged bottles of soda
+  bl := pg_temp.next(x, 'stock', 'client_return', t - 2);
+  delete from public.document_lines where document_id = bl and article_id <> soda;
+  update public.document_lines set packaging_id = null, quantity = 6 where document_id = bl;
+  perform public.issue_document(bl);
+  --       Crates: the hotel returns 3 crates in one go (its account, not one sale)
+  bl := pg_temp.doc(cafe, 'stock', 'returnable_back', hotel, t - 2);
+  perform pg_temp.line(bl, 1, crate, 3);
+  perform public.issue_document(bl);
+
+  -- d-1   S11: a big water delivery to the snack, beyond stock
+  bl := pg_temp.doc(cafe, 'stock', 'delivery', snack, t - 1);
+  perform pg_temp.line(bl, 1, eau, 50, pack6);
+  perform public.issue_document(bl);
+
+  -- today S10: a draft quote for Leila
+  q := pg_temp.doc(cafe, 'quote', null, leila, t);
+  perform pg_temp.line(q, 1, cappu, 10); perform pg_temp.line(q, 2, croiss, 10);
+
+  -- today: cancellations (dated today)
+  perform public.cancel_document(s2);     -- S2 refused
+  perform public.cancel_document(s8bl);   -- S8 delivery cancelled, stock back
+end $$;
 
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);

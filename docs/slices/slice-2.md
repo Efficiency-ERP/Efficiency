@@ -75,6 +75,17 @@ slice is under test the file is edited in place and preview is rebuilt from it. 
 21. **Ventes is a pipeline seen from our side** (12 Dec): each sale shows its stage and who acts next ("À nous" /
     "Chez le client"). A sent quote waits on the customer ("Commande reçue" / "Refusé"); a refused quote is "Perdu".
 
+22. **Next steps are ranked** (12 Dec): our moves first (brouillon, à livrer, livraison à confirmer, à facturer), then
+    what we wait on (en attente du client, casiers). Each sale has one main button and a menu with every other action.
+23. **Crates are one account per customer** (12 Dec): a crates return is entered once for the customer; the screens
+    assign it to the oldest delivery notes first (computed each time, never stored), so it shows in the line of the
+    sales it settles. Crates never block a sale.
+24. **Drafts are deleted, never cancelled; a delivered order is not cancelled** (12 Dec): `cancel_document` refuses a
+    draft, and an order with issued delivery notes until they are cancelled.
+25. **Delivery confirmation** (12 Dec): address, driver and vehicle are prepared with the delivery note; once issued,
+    "Confirmer la livraison" records when and to whom (`delivered_at`, `received_by`). Until then the sale shows
+    "Livraison à confirmer".
+
 ## Open items
 
 - **Opening stock** is entered with a stock correction (`AJ`) for now; the stock slice brings inventory and its screen.
@@ -99,6 +110,11 @@ On a local Postgres 16 with both migrations and the demo data (12 Dec):
 - Delivering more than in stock: allowed, stock −5 at the last known cost.
 
 ## Demo data (preview only)
+
+Twelve test scenarios, one customer per situation (see the header of the scenarios block in
+`supabase/seed/preview_demo.sql`): quote waiting, quote refused, order to deliver, half-delivered order, delivered
+with a damaged-goods return, services only, counter delivery to confirm, cancelled delivery note, draft quote,
+negative stock, and a crates return settling two sales of the hotel. Opening stock is dated 30 days back.
 
 Opening stock for both companies (`AJ`, 1st of the month) and an issued quote from the café to the hotel
 (soda by the crate, the crates, water by the pack), ready to become an order.

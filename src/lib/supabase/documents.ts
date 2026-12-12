@@ -107,6 +107,7 @@ export async function loadSalesProcess(): Promise<ProcessInput> {
     supabase.from("documents")
       .select(`id, kind, subtype, status, number, date, created_at, organization_id, contact_id,
         contact:contacts(display_name, legal_name), financials:document_financials(total),
+        delivery:document_deliveries(delivered_at),
         lines:document_lines(article_id, packaging_id, quantity)`)
       .in("kind", ["quote", "order", "stock"]),
     supabase.from("document_links").select("from_document_id, to_document_id, type"),
@@ -121,6 +122,7 @@ export async function loadSalesProcess(): Promise<ProcessInput> {
     date: string; created_at: string; organization_id: string; contact_id: string | null
     contact: { display_name: string; legal_name: string } | null
     financials: { total: number | null } | { total: number | null }[] | null
+    delivery: { delivered_at: string | null } | { delivered_at: string | null }[] | null
     lines: { article_id: string | null; packaging_id: string | null; quantity: number }[]
   }
   const salesStock = ["delivery", "client_return", "returnable_back"]
@@ -128,11 +130,13 @@ export async function loadSalesProcess(): Promise<ProcessInput> {
     .filter((d) => d.kind !== "stock" || (d.subtype !== null && salesStock.includes(d.subtype)))
     .map((d) => {
       const fin = Array.isArray(d.financials) ? d.financials[0] : d.financials
+      const delivery = Array.isArray(d.delivery) ? d.delivery[0] : d.delivery
       return {
         id: d.id, kind: d.kind, subtype: d.subtype, status: d.status, number: d.number,
         date: d.date, createdAt: d.created_at, organizationId: d.organization_id, contactId: d.contact_id,
         contactName: d.contact?.display_name || d.contact?.legal_name || "",
         total: fin?.total === null || fin?.total === undefined ? null : Number(fin.total),
+        deliveredAt: delivery?.delivered_at ?? null,
         lines: (d.lines || []).map((l) => ({ articleId: l.article_id, packagingId: l.packaging_id, quantity: Number(l.quantity) })),
       }
     })
@@ -297,13 +301,14 @@ export async function createReturnableBackDraft(args: {
   return data.id
 }
 
-export async function saveDelivery(documentId: string, patch: {
+// Only the given columns are written (the upsert leaves the others as they are).
+export async function saveDelivery(documentId: string, patch: Partial<{
   driver_contact_id: string | null
   vehicle: string | null
   delivery_address: string | null
   received_by: string | null
   delivered_at: string | null
-}): Promise<void> {
+}>): Promise<void> {
   const { error } = await createClient()
     .from("document_deliveries")
     .upsert({ document_id: documentId, ...patch }, { onConflict: "document_id" })
@@ -352,8 +357,6 @@ export type DraftInput = {
     driver_contact_id: string | null
     vehicle: string | null
     delivery_address: string | null
-    received_by: string | null
-    delivered_at: string | null
   } | null
 }
 

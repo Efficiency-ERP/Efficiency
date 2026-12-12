@@ -1,9 +1,12 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
+import { MapPin } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -77,11 +80,9 @@ export type TransportState = {
   delivery_address: string
   driver_contact_id: string   // "" = no driver
   vehicle: string
-  received_by: string
-  delivered_at: string      // datetime-local value
 }
 
-export const emptyTransport: TransportState = { delivery_address: "", driver_contact_id: "", vehicle: "", received_by: "", delivered_at: "" }
+export const emptyTransport: TransportState = { delivery_address: "", driver_contact_id: "", vehicle: "" }
 
 // "2026-12-12T09:30:00+00:00" -> the local "2026-12-12T10:30" a datetime-local input wants.
 export function toLocalInput(value: string | null): string {
@@ -91,86 +92,143 @@ export function toLocalInput(value: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+// "dd/mm/yyyy hh:mm", local time.
+export function formatDateTime(value: string): string {
+  const d = new Date(value)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 export function transportPatch(t: TransportState) {
   const text = (s: string) => (s.trim() === "" ? null : s.trim())
   return {
     driver_contact_id: t.driver_contact_id || null,
     vehicle: text(t.vehicle),
     delivery_address: text(t.delivery_address),
-    received_by: text(t.received_by),
-    delivered_at: t.delivered_at ? new Date(t.delivered_at).toISOString() : null,
   }
 }
 
-// Transport details of a delivery note. Editable on a draft and after issue.
-// On an issued note it has its own save button; on a draft the document's save writes it.
 export type DriverOption = { id: string; display_name: string; role: "employee" | "carrier" }
 
 const NO_VALUE = "__none"
 const driverRoleLabel = { employee: "Employé", carrier: "Transporteur" } as const
 
-export function TransportCard({ value, onChange, addresses, drivers, onSave, saving }: {
+// Transport of a delivery note. On a draft the fields are edited and the document's own
+// save writes them. Once issued they are read-only, with "Modifier" to correct them, and
+// the delivery status line (confirm / change the delivery).
+export function TransportCard({ value, onChange, addresses, drivers, locked, canCorrect, onSave, saving, delivery }: {
   value: TransportState
   onChange: (v: TransportState) => void
   addresses: string[]          // the customer's delivery addresses, then its billing address
   drivers: DriverOption[]
-  onSave?: () => void
+  locked?: boolean             // the document is no longer a draft
+  canCorrect?: boolean         // issued: transport and delivery can still be corrected
+  onSave?: () => void          // saves the corrected transport of an issued note
   saving?: boolean
+  delivery?: { deliveredAt: string | null; receivedBy: string | null; onConfirm: () => void }
 }) {
+  const [editing, setEditing] = useState(false)
+  const [original, setOriginal] = useState<TransportState>(value)
   const set = (patch: Partial<TransportState>) => onChange({ ...value, ...patch })
+  const readOnly = !!locked && !editing
+  const driverName = drivers.find((d) => d.id === value.driver_contact_id)?.display_name
+
   return (
     <Card>
       <CardHeader><CardTitle>Transport</CardTitle></CardHeader>
       <CardContent className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-2 md:col-span-2">
-          <Label>Adresse de livraison</Label>
-          <Input value={value.delivery_address} onChange={(e) => set({ delivery_address: e.target.value })} />
-          {addresses.length > 0 && (
-            <Select value="" onValueChange={(a) => set({ delivery_address: a })}>
-              <SelectTrigger className="w-full"><SelectValue placeholder="Adresses du client" /></SelectTrigger>
-              <SelectContent>
-                {addresses.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-        <div className="space-y-2">
-          <Label>Chauffeur</Label>
-          <Select
-            value={value.driver_contact_id || NO_VALUE}
-            onValueChange={(v) => set({ driver_contact_id: v === NO_VALUE ? "" : v })}
-          >
-            <SelectTrigger className="w-full"><SelectValue placeholder="Choisir un chauffeur" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_VALUE}>Aucun</SelectItem>
-              {drivers.map((d) => (
-                <SelectItem key={d.id} value={d.id}>
-                  {d.display_name} <span className="text-xs text-muted-foreground">{driverRoleLabel[d.role]}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Link className="text-xs underline hover:no-underline" href="/dashboard/contacts/add" target="_blank">
-            Nouveau chauffeur
-          </Link>
-        </div>
-        <div className="space-y-2">
-          <Label>Véhicule</Label>
-          <Input value={value.vehicle} onChange={(e) => set({ vehicle: e.target.value })} />
-        </div>
-        <div className="space-y-2">
-          <Label>Reçu par</Label>
-          <Input value={value.received_by} onChange={(e) => set({ received_by: e.target.value })} />
-        </div>
-        <div className="space-y-2">
-          <Label>Livré le</Label>
-          <Input type="datetime-local" value={value.delivered_at} onChange={(e) => set({ delivered_at: e.target.value })} />
-        </div>
-        {onSave && (
-          <div className="md:col-span-2">
-            <Button variant="outline" onClick={onSave} disabled={saving}>
-              {saving ? "Enregistrement..." : "Enregistrer le transport"}
-            </Button>
+        {readOnly ? (
+          <>
+            <div className="space-y-1 md:col-span-2">
+              <Label>Adresse de livraison</Label>
+              <div className="text-sm">{value.delivery_address || "-"}</div>
+            </div>
+            <div className="space-y-1">
+              <Label>Chauffeur</Label>
+              <div className="text-sm">{driverName || "-"}</div>
+            </div>
+            <div className="space-y-1">
+              <Label>Véhicule</Label>
+              <div className="text-sm">{value.vehicle || "-"}</div>
+            </div>
+            {canCorrect && (
+              <div className="md:col-span-2">
+                <Button size="sm" variant="ghost" onClick={() => { setOriginal(value); setEditing(true) }}>Modifier</Button>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="space-y-2 md:col-span-2">
+              <Label>Adresse de livraison</Label>
+              <div className="flex gap-2">
+                <Input value={value.delivery_address} onChange={(e) => set({ delivery_address: e.target.value })} />
+                {addresses.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="outline" size="icon" title="Adresses du client" aria-label="Adresses du client">
+                        <MapPin className="size-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {addresses.map((a) => (
+                        <DropdownMenuItem key={a} onSelect={() => set({ delivery_address: a })}>{a}</DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Chauffeur</Label>
+              <Select
+                value={value.driver_contact_id || NO_VALUE}
+                onValueChange={(v) => set({ driver_contact_id: v === NO_VALUE ? "" : v })}
+              >
+                <SelectTrigger className="w-full"><SelectValue placeholder="Choisir un chauffeur" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_VALUE}>Aucun</SelectItem>
+                  {drivers.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.display_name} <span className="text-xs text-muted-foreground">{driverRoleLabel[d.role]}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Link className="text-xs underline hover:no-underline" href="/dashboard/contacts/add" target="_blank">
+                Nouveau chauffeur
+              </Link>
+            </div>
+            <div className="space-y-2">
+              <Label>Véhicule (facultatif)</Label>
+              <Input value={value.vehicle} onChange={(e) => set({ vehicle: e.target.value })} />
+            </div>
+            {locked && (
+              <div className="flex gap-2 md:col-span-2">
+                <Button variant="outline" onClick={onSave} disabled={saving}>
+                  {saving ? "Enregistrement..." : "Enregistrer le transport"}
+                </Button>
+                <Button variant="ghost" disabled={saving} onClick={() => { onChange(original); setEditing(false) }}>Annuler</Button>
+              </div>
+            )}
+          </>
+        )}
+        {locked && delivery && (
+          <div className="flex flex-wrap items-center gap-2 border-t pt-4 text-sm md:col-span-2">
+            {delivery.deliveredAt ? (
+              <>
+                <span>
+                  Livré le {formatDateTime(delivery.deliveredAt)}
+                  {delivery.receivedBy ? ` · reçu par ${delivery.receivedBy}` : ""}
+                </span>
+                {canCorrect && <Button size="sm" variant="ghost" onClick={delivery.onConfirm}>Modifier</Button>}
+              </>
+            ) : (
+              <>
+                <span className="text-muted-foreground">Livraison non confirmée</span>
+                {canCorrect && <Button size="sm" onClick={delivery.onConfirm}>Confirmer la livraison</Button>}
+              </>
+            )}
           </div>
         )}
       </CardContent>

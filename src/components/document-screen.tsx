@@ -10,10 +10,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ConfirmDeliveryDialog } from "@/components/confirm-delivery-dialog"
 import { DocumentPreviewButton } from "@/components/document-print"
 import { DocumentLinesTable, type LineQuantities, type LineWarning } from "@/components/document-lines-table"
 import {
-  LinkedDocuments, StatusBadge, TotalsBox, TransportCard, emptyTransport, toLocalInput, transportPatch,
+  LinkedDocuments, StatusBadge, TotalsBox, TransportCard, emptyTransport, transportPatch,
   type DriverOption, type TransportState,
 } from "@/components/document-cards"
 import { useArticlesStore } from "@/contexts/articles-store"
@@ -134,9 +135,8 @@ function DocumentForm({ type, loaded, initial, reload }: {
     delivery_address: full.delivery.delivery_address ?? "",
     driver_contact_id: full.delivery.driver_contact_id ?? "",
     vehicle: full.delivery.vehicle ?? "",
-    received_by: full.delivery.received_by ?? "",
-    delivered_at: toLocalInput(full.delivery.delivered_at),
   } : emptyTransport)
+  const [confirming, setConfirming] = useState(false)
   const [catalogue, setCatalogue] = useState<OrganizationArticle[]>([])
   const [terms, setTerms] = useState<ContactTerms | null>(null)
   const [stock, setStock] = useState<StockBalance[]>([])
@@ -438,18 +438,17 @@ function DocumentForm({ type, loaded, initial, reload }: {
   })
 
   const onDelete = () => run(async () => {
-    if (!doc || !confirm("Supprimer ce brouillon ?")) return
+    if (!doc || !confirm("Supprimer ce brouillon ? Cette action est définitive.")) return
     await deleteDraft(doc.id)
     router.push(type.route)
   })
 
   const onCancel = () => run(async () => {
     if (!doc) return
-    const text = doc.status === "draft"
-      ? "Annuler ce brouillon ?"
-      : type.kind === "stock"
-        ? "Annuler ce document ? Le stock sera remis comme avant par des mouvements inverses, à la date du jour."
-        : "Annuler ce document ?"
+    if (doc.status === "draft") return          // a draft is deleted, never cancelled
+    const text = type.kind === "stock"
+      ? "Annuler ce document ? Le stock sera remis comme avant par des mouvements inverses, à la date du jour."
+      : "Annuler ce document ?"
     if (!confirm(text)) return
     await cancelDocument(doc.id)
     await reload()
@@ -464,7 +463,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const onSaveTransport = () => run(async () => {
     if (!doc) return
     await saveDelivery(doc.id, transportPatch(transport))
-    setMessage("Transport enregistré")
+    await reload()
   })
 
   const addresses = contact ? customerAddresses(contact) : []
@@ -493,8 +492,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
             <Button onClick={onSave} disabled={busy}>{busy ? "Enregistrement..." : "Enregistrer"}</Button>
           )}
           {editable && doc && <Button variant="outline" onClick={onIssue} disabled={busy}>Émettre</Button>}
-          {editable && doc && <Button variant="outline" onClick={onDelete} disabled={busy}>Supprimer</Button>}
-          {editable && doc && <Button variant="outline" onClick={onCancel} disabled={busy}>Annuler</Button>}
+          {editable && doc && <Button variant="outline" onClick={onDelete} disabled={busy}>Supprimer le brouillon</Button>}
           {doc?.status === "issued" && type.key === "quote" && (
             <Button onClick={() => onDerive(DOC_TYPES.order)} disabled={busy}>Créer la commande</Button>
           )}
@@ -588,8 +586,25 @@ function DocumentForm({ type, loaded, initial, reload }: {
           onChange={setTransport}
           addresses={addresses}
           drivers={drivers}
+          locked={!editable}
+          canCorrect={doc?.status === "issued"}
           onSave={doc && !editable ? onSaveTransport : undefined}
           saving={busy}
+          delivery={doc && !editable ? {
+            deliveredAt: full?.delivery?.delivered_at ?? null,
+            receivedBy: full?.delivery?.received_by ?? null,
+            onConfirm: () => setConfirming(true),
+          } : undefined}
+        />
+      )}
+      {confirming && doc && (
+        <ConfirmDeliveryDialog
+          documentId={doc.id}
+          number={documentNumber(doc)}
+          deliveredAt={full?.delivery?.delivered_at ?? null}
+          receivedBy={full?.delivery?.received_by ?? null}
+          onClose={() => setConfirming(false)}
+          onSaved={async () => { setConfirming(false); await reload() }}
         />
       )}
 

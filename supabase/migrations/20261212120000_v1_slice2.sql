@@ -805,9 +805,10 @@ begin
   return v_number;
 end $$;
 
--- Cancel a draft or an issued quote, order or stock document. An issued
--- stock document is reversed by opposite movements at the same cost,
--- dated today. Issued invoices and notes cannot be cancelled.
+-- Cancel an issued quote, order or stock document (a draft is deleted
+-- instead). An issued stock document is reversed by opposite movements at
+-- the same cost, dated today. An order with issued delivery notes is
+-- cancelled only after them. Issued invoices and notes cannot be cancelled.
 create or replace function public.cancel_document(p_document uuid)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
@@ -820,6 +821,15 @@ begin
   end if;
   if d.status = 'cancelled' then
     raise exception 'documents: already cancelled';
+  end if;
+  if d.status = 'draft' then
+    raise exception 'documents: a draft is deleted, not cancelled';
+  end if;
+  if d.kind = 'order' and exists (
+       select 1 from public.document_links k
+         join public.documents x on x.id = k.from_document_id
+        where k.to_document_id = d.id and k.type = 'fulfils' and x.status = 'issued') then
+    raise exception 'documents: cancel the delivery notes of this order first';
   end if;
   if d.kind = 'invoice' and d.status = 'issued' then
     raise exception 'documents: an issued invoice cannot be cancelled; make a credit note';
