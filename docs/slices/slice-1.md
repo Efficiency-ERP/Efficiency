@@ -3,7 +3,7 @@
 **Status: LOCKED (11 Dec 2026).**
 Database: one migration, `supabase/migrations/20261207120000_v1_slice1.sql`.
 Preview (`wsircykydwezvccabjps`) is built from exactly this file: its migration list holds only `v1_slice1`, and the
-stored statements match the file. Production (`yxvtlhgopujigpszqdbt`) gets the same file after the merge to `main`.
+stored statements match the file. Approved 12 Dec 2026 and merged into `dev`, which runs on preview. Production (`yxvtlhgopujigpszqdbt`) stays empty until go-live, when it gets the same file.
 Pull request: https://github.com/Efficiency-ERP/Efficiency/pull/8
 
 ## What "locked" means
@@ -121,7 +121,7 @@ consignments, printing, adding a company. One list controls this: `src/lib/v1-sc
   projects.
 - **A packaging's linked article is not checked to be consigned** in the database; the screen only offers consigned
   articles.
-- **Production starts empty** after the merge; a one-off setup for the real companies comes later.
+- **Production stays empty** until go-live; a one-off setup for the real companies comes then.
 - **Browser tests** can't run from the build environment (its network blocks Supabase). Checks were done by acting as each
   demo user in SQL, plus `tsc`, lint and `next build`; the test checklist is in the pull request.
 

@@ -5,6 +5,7 @@
 | Environment | Vercel | Supabase project | Ref |
 |---|---|---|---|
 | Production | team "Efficiency", project `efficiency`, deploys `main` | `efficiency` | `yxvtlhgopujigpszqdbt` |
+| Dev | branch `dev`: every approved slice, stable preview URL | `efficiency-preview` | `wsircykydwezvccabjps` |
 | Preview | every other branch / pull request | `efficiency-preview` | `wsircykydwezvccabjps` |
 
 Both are in eu-central-1 (Frankfurt). The old Vercel/Supabase accounts are a read-only reference: never touch them.
@@ -25,28 +26,29 @@ The V1 database is built fresh from the V1 model. The old `supabase/00-22` scrip
 
 ## Delivery in slices
 
-V1 is delivered in slices. Each slice is one pull request with:
+V1 is delivered in slices. Each slice is one pull request **into `dev`** with:
 1. the tables it needs, as one or more migration files in `supabase/migrations/`;
 2. the screens that use those tables, updated in the same pull request;
 3. a test checklist in the pull request description (5–10 concrete things to try).
 
 Screens not yet moved to the new tables are hidden, never left broken.
 
-## Database changes: preview first, production after approval
+## Database changes: preview first, production only at go-live
 
 1. Write the migration file in `supabase/migrations/` and show the SQL before applying it.
 2. Apply it to **preview** (`wsircykydwezvccabjps`) only. The user tests on the pull request's preview URL.
 3. Fixes are re-applied to preview only.
-4. Only after the user approves the slice: merge to `main`, then apply **the same files** to **production** (`yxvtlhgopujigpszqdbt`).
+4. After the user approves the slice: lock it and merge its pull request into **`dev`**. `dev` runs on the preview database, which already has the migration.
+5. `main` and **production** (`yxvtlhgopujigpszqdbt`) are not used until the user decides to go live. Then `dev` is merged into `main` and **the same files**, in order, are applied to production.
 
-Production never receives a change that was not tested on preview.
+Production never receives a change that was not tested on preview, and stays empty until go-live.
 
 ## One migration per slice, locked
 
 - Each slice has **one** migration file. While the slice is under test it is edited in place and preview is rebuilt from it (test data is reset).
 - When the slice is locked, its file's SHA-256 goes into `supabase/migrations/locked.sha256`; `npm run build` (and Vercel) fails if a locked file changes.
 - A locked slice is never edited. A change to it is a **new** migration file in the slice that needs it, recorded with its reason under "Changes after lock" in `docs/slices/slice-N.md`.
-- Each slice's decisions, open items and checks live in `docs/slices/slice-N.md`. Slice 1 is locked: `docs/slices/slice-1.md`. Every schema change goes through a migration file: no structural edits by hand in either dashboard (editing test data is fine). Both projects' migration lists must match once a slice is merged.
+- Each slice's decisions, open items and checks live in `docs/slices/slice-N.md`. Slice 1 is locked: `docs/slices/slice-1.md`. Every schema change goes through a migration file: no structural edits by hand in either dashboard (editing test data is fine). At go-live, production's migration list must match preview's.
 
 ## Product rules
 
