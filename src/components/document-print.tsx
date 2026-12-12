@@ -186,7 +186,9 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       {type.key === "delivery" && delivery && (delivery.driver || delivery.vehicle || delivery.received_by || delivery.delivered_at) && (
         <div className="mt-6 rounded border p-3 text-sm">
           <div className="mb-1 text-xs uppercase text-neutral-500">Transport</div>
-          {delivery.driver && <div>Chauffeur : {delivery.driver}</div>}
+          {delivery.driver && (
+            <div>Chauffeur : {delivery.driver.display_name}{delivery.driver.phone ? ` (${delivery.driver.phone})` : ""}</div>
+          )}
           {delivery.vehicle && <div>Véhicule : {delivery.vehicle}</div>}
           {delivery.delivered_at && <div>Livré le : {new Date(delivery.delivered_at).toLocaleString("fr-FR")}</div>}
           {delivery.received_by && <div>Reçu par : {delivery.received_by}</div>}

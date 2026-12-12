@@ -2,7 +2,7 @@
 
 // One screen for the four sales documents. A draft is edited here; an issued or
 // cancelled document is shown read-only, with the actions that continue it.
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -14,7 +14,7 @@ import { DocumentPreviewButton } from "@/components/document-print"
 import { DocumentLinesTable, type LineQuantities, type LineWarning } from "@/components/document-lines-table"
 import {
   LinkedDocuments, StatusBadge, TotalsBox, TransportCard, emptyTransport, toLocalInput, transportPatch,
-  type TransportState,
+  type DriverOption, type TransportState,
 } from "@/components/document-cards"
 import { useArticlesStore } from "@/contexts/articles-store"
 import { useContactsStore } from "@/contexts/contacts-store"
@@ -94,6 +94,15 @@ export function DocumentScreen({ type, id, initial }: {
   )
 }
 
+// The customer's delivery addresses, then its billing address (without duplicates).
+function customerAddresses(c: { delivery_addresses: unknown; billing_address: string | null }): string[] {
+  const list = Array.isArray(c.delivery_addresses)
+    ? (c.delivery_addresses as unknown[]).filter((a): a is string => typeof a === "string" && a.trim() !== "")
+    : []
+  if (c.billing_address && c.billing_address.trim() !== "") list.push(c.billing_address)
+  return [...new Set(list)]
+}
+
 function DocumentForm({ type, loaded, initial, reload }: {
   type: DocType
   loaded: Loaded
@@ -123,7 +132,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const [lines, setLines] = useState<LineState[]>(() => (full ? linesFromFull(full, packagings) : []))
   const [transport, setTransport] = useState<TransportState>(() => full?.delivery ? {
     delivery_address: full.delivery.delivery_address ?? "",
-    driver: full.delivery.driver ?? "",
+    driver_contact_id: full.delivery.driver_contact_id ?? "",
     vehicle: full.delivery.vehicle ?? "",
     received_by: full.delivery.received_by ?? "",
     delivered_at: toLocalInput(full.delivery.delivered_at),
@@ -288,13 +297,29 @@ function DocumentForm({ type, loaded, initial, reload }: {
     setLines([])
   }
 
+  // The delivery address follows the customer while it is empty or still the value we filled in.
+  const autoAddress = useRef<string | null>(null)
+  const applyDeliveryAddress = (forContact: string) => {
+    if (!hasTransport || !editable) return
+    const c = contacts.find((x) => x.id === forContact)
+    if (!c) return
+    const next = customerAddresses(c)[0] ?? ""
+    setTransport((t) => {
+      if (t.delivery_address !== "" && t.delivery_address !== autoAddress.current) return t
+      autoAddress.current = next || null
+      return { ...t, delivery_address: next }
+    })
+  }
+
+  // A new delivery note opened with a customer (from the customer's page).
+  useEffect(() => {
+    if (!doc && contactId) applyDeliveryAddress(contactId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contacts])
+
   const onContact = (value: string) => {
     setContactId(value)
-    const c = contacts.find((x) => x.id === value)
-    const addresses = Array.isArray(c?.delivery_addresses) ? (c.delivery_addresses as string[]) : []
-    if (hasTransport && !transport.delivery_address && addresses.length > 0) {
-      setTransport((t) => ({ ...t, delivery_address: addresses[0] }))
-    }
+    applyDeliveryAddress(value)
     getContactTerms(value)
       .then((all) => {
         const t = all.find((x) => x.organization_id === orgId)
@@ -442,7 +467,15 @@ function DocumentForm({ type, loaded, initial, reload }: {
     setMessage("Transport enregistré")
   })
 
-  const addresses = Array.isArray(contact?.delivery_addresses) ? (contact.delivery_addresses as string[]) : []
+  const addresses = contact ? customerAddresses(contact) : []
+
+  const drivers = useMemo<DriverOption[]>(() => {
+    const tenant = org?.tenant_id
+    return contacts
+      .filter((c) => (c.active && c.tenant_id === tenant && (c.roles.includes("employee") || c.roles.includes("carrier")))
+        || c.id === transport.driver_contact_id)
+      .map((c) => ({ id: c.id, display_name: c.display_name, role: c.roles.includes("carrier") ? "carrier" as const : "employee" as const }))
+  }, [contacts, org, transport.driver_contact_id])
 
   const title = doc
     ? `${type.singular} ${documentNumber(doc)}`
@@ -554,6 +587,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
           value={transport}
           onChange={setTransport}
           addresses={addresses}
+          drivers={drivers}
           onSave={doc && !editable ? onSaveTransport : undefined}
           saving={busy}
         />

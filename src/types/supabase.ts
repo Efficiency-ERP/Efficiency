@@ -708,7 +708,7 @@ export type Database = {
           delivered_at: string | null
           delivery_address: string | null
           document_id: string
-          driver: string | null
+          driver_contact_id: string | null
           id: string
           received_by: string | null
           updated_at: string
@@ -721,7 +721,7 @@ export type Database = {
           delivered_at?: string | null
           delivery_address?: string | null
           document_id: string
-          driver?: string | null
+          driver_contact_id?: string | null
           id?: string
           received_by?: string | null
           updated_at?: string
@@ -733,13 +733,20 @@ export type Database = {
           delivered_at?: string | null
           delivery_address?: string | null
           document_id?: string
-          driver?: string | null
+          driver_contact_id?: string | null
           id?: string
           received_by?: string | null
           updated_at?: string
           vehicle?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "document_deliveries_driver_contact_id_fkey"
+            columns: ["driver_contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "document_deliveries_created_by_fkey"
             columns: ["created_by"]

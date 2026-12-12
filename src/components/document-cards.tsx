@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { docHref, docTypeOf, documentNumber, money, statusLabel } from "@/lib/documents/kinds"
 import type { LinkedDocument } from "@/lib/supabase/documents"
 import { summarizeTaxes } from "@/lib/documents/tax-summary"
@@ -74,13 +75,13 @@ export function LinkedDocuments({ links }: { links: LinkedDocument[] }) {
 
 export type TransportState = {
   delivery_address: string
-  driver: string
+  driver_contact_id: string   // "" = no driver
   vehicle: string
   received_by: string
   delivered_at: string      // datetime-local value
 }
 
-export const emptyTransport: TransportState = { delivery_address: "", driver: "", vehicle: "", received_by: "", delivered_at: "" }
+export const emptyTransport: TransportState = { delivery_address: "", driver_contact_id: "", vehicle: "", received_by: "", delivered_at: "" }
 
 // "2026-12-12T09:30:00+00:00" -> the local "2026-12-12T10:30" a datetime-local input wants.
 export function toLocalInput(value: string | null): string {
@@ -93,7 +94,7 @@ export function toLocalInput(value: string | null): string {
 export function transportPatch(t: TransportState) {
   const text = (s: string) => (s.trim() === "" ? null : s.trim())
   return {
-    driver: text(t.driver),
+    driver_contact_id: t.driver_contact_id || null,
     vehicle: text(t.vehicle),
     delivery_address: text(t.delivery_address),
     received_by: text(t.received_by),
@@ -103,10 +104,16 @@ export function transportPatch(t: TransportState) {
 
 // Transport details of a delivery note. Editable on a draft and after issue.
 // On an issued note it has its own save button; on a draft the document's save writes it.
-export function TransportCard({ value, onChange, addresses, onSave, saving }: {
+export type DriverOption = { id: string; display_name: string; role: "employee" | "carrier" }
+
+const NO_VALUE = "__none"
+const driverRoleLabel = { employee: "Employé", carrier: "Transporteur" } as const
+
+export function TransportCard({ value, onChange, addresses, drivers, onSave, saving }: {
   value: TransportState
   onChange: (v: TransportState) => void
-  addresses: string[]
+  addresses: string[]          // the customer's delivery addresses, then its billing address
+  drivers: DriverOption[]
   onSave?: () => void
   saving?: boolean
 }) {
@@ -117,14 +124,35 @@ export function TransportCard({ value, onChange, addresses, onSave, saving }: {
       <CardContent className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2 md:col-span-2">
           <Label>Adresse de livraison</Label>
-          <Input list="delivery-addresses" value={value.delivery_address} onChange={(e) => set({ delivery_address: e.target.value })} />
-          <datalist id="delivery-addresses">
-            {addresses.map((a) => <option key={a} value={a} />)}
-          </datalist>
+          <Input value={value.delivery_address} onChange={(e) => set({ delivery_address: e.target.value })} />
+          {addresses.length > 0 && (
+            <Select value="" onValueChange={(a) => set({ delivery_address: a })}>
+              <SelectTrigger className="w-full"><SelectValue placeholder="Adresses du client" /></SelectTrigger>
+              <SelectContent>
+                {addresses.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
         </div>
         <div className="space-y-2">
           <Label>Chauffeur</Label>
-          <Input value={value.driver} onChange={(e) => set({ driver: e.target.value })} />
+          <Select
+            value={value.driver_contact_id || NO_VALUE}
+            onValueChange={(v) => set({ driver_contact_id: v === NO_VALUE ? "" : v })}
+          >
+            <SelectTrigger className="w-full"><SelectValue placeholder="Choisir un chauffeur" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_VALUE}>Aucun</SelectItem>
+              {drivers.map((d) => (
+                <SelectItem key={d.id} value={d.id}>
+                  {d.display_name} <span className="text-xs text-muted-foreground">{driverRoleLabel[d.role]}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Link className="text-xs underline hover:no-underline" href="/dashboard/contacts/add" target="_blank">
+            Nouveau chauffeur
+          </Link>
         </div>
         <div className="space-y-2">
           <Label>Véhicule</Label>

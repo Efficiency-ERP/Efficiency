@@ -22,7 +22,7 @@ export type FullDocument = {
   lines: FullLine[]
   components: PriceComponent[]
   financials: DocumentFinancials | null
-  delivery: DocumentDelivery | null
+  delivery: (DocumentDelivery & { driver: { display_name: string; phone: string | null } | null }) | null
 }
 
 export type LinkedDocument = {
@@ -62,7 +62,9 @@ export async function getDocument(id: string): Promise<FullDocument | null> {
       .eq("document_id", id).order("position").order("created_at"),
     supabase.from("price_components").select("*").eq("document_id", id).order("sequence").order("created_at"),
     supabase.from("document_financials").select("*").eq("document_id", id).maybeSingle(),
-    supabase.from("document_deliveries").select("*").eq("document_id", id).maybeSingle(),
+    supabase.from("document_deliveries")
+      .select("*, driver:contacts!document_deliveries_driver_contact_id_fkey(display_name, phone)")
+      .eq("document_id", id).maybeSingle(),
   ])
   if (lines.error) throw lines.error
   if (components.error) throw components.error
@@ -73,7 +75,7 @@ export async function getDocument(id: string): Promise<FullDocument | null> {
     lines: (lines.data || []) as unknown as FullLine[],
     components: components.data || [],
     financials: financials.data,
-    delivery: delivery.data,
+    delivery: delivery.data as unknown as FullDocument["delivery"],
   }
 }
 
@@ -296,7 +298,7 @@ export async function createReturnableBackDraft(args: {
 }
 
 export async function saveDelivery(documentId: string, patch: {
-  driver: string | null
+  driver_contact_id: string | null
   vehicle: string | null
   delivery_address: string | null
   received_by: string | null
@@ -347,7 +349,7 @@ export type DraftInput = {
   lines: DraftLineInput[]
   originalLineIds: string[]
   delivery: {
-    driver: string | null
+    driver_contact_id: string | null
     vehicle: string | null
     delivery_address: string | null
     received_by: string | null
