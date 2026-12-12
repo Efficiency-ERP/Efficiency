@@ -11,11 +11,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
 import { docHref, docTypeOf, documentNumber, money } from "@/lib/documents/kinds"
-import { groupAffaires, type Affaire, type Flag, type FlagAction, type FlagKey } from "@/lib/documents/process"
+import { groupAffaires, type Affaire, type Flag, type FlagAction, type Owner, type Stage } from "@/lib/documents/process"
 import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
 import { SALES_TABS } from "@/lib/section-tabs-config"
-import { deriveDocument, loadSalesProcess } from "@/lib/supabase/documents"
+import { cancelDocument, deriveDocument, loadSalesProcess } from "@/lib/supabase/documents"
 import { cn } from "@/lib/utils"
 import type { ProcessInput } from "@/lib/documents/process"
 
@@ -28,15 +28,37 @@ const TONES: Record<Flag["tone"], string> = {
   muted: "border-transparent bg-muted text-muted-foreground",
 }
 
-const FILTERS: { value: string; label: string; keys: FlagKey[] | null }[] = [
-  { value: "all", label: "Tout", keys: null },
-  { value: "draft", label: "Brouillons", keys: ["draft"] },
-  { value: "create_order", label: "Commande à créer", keys: ["create_order"] },
-  { value: "deliver", label: "À livrer", keys: ["deliver"] },
-  { value: "crates", label: "Casiers à récupérer", keys: ["crates"] },
-  { value: "invoice", label: "À facturer", keys: ["invoice"] },
-  { value: "done", label: "Terminé", keys: ["done"] },
+const PIPELINE: { stage: Stage; label: string }[] = [
+  { stage: "draft", label: "Brouillons" },
+  { stage: "quote", label: "Devis en attente" },
+  { stage: "deliver", label: "À livrer" },
+  { stage: "invoice", label: "À facturer" },
+  { stage: "done", label: "Terminé" },
+  { stage: "lost", label: "Perdus" },
 ]
+
+const OWNER_FILTERS: { value: "all" | Owner; label: string }[] = [
+  { value: "us", label: "À nous" },
+  { value: "client", label: "Chez le client" },
+  { value: "all", label: "Tout" },
+]
+
+const actionKey = (action: FlagAction) =>
+  action.kind === "derive" ? `${action.sourceId}|${action.target.key}`
+    : action.kind === "cancel" ? `${action.documentId}|cancel` : ""
+
+const localToday = () => {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function OwnerTag({ flag }: { flag: Flag }) {
+  if (flag.key === "done" || flag.key === "cancelled" || flag.key === "lost") return null
+  return flag.owner === "us"
+    ? <Badge className="border-transparent bg-primary text-primary-foreground">À nous</Badge>
+    : <Badge variant="outline" className="text-muted-foreground">Chez le client</Badge>
+}
 
 function FlagBadge({ flag }: { flag: Flag }) {
   return (
@@ -46,19 +68,18 @@ function FlagBadge({ flag }: { flag: Flag }) {
   )
 }
 
-function FlagButton({ action, busyKey, onDerive }: {
+function FlagButton({ action, busyKey, onRun }: {
   action: FlagAction
   busyKey: string | null
-  onDerive: (action: Extract<FlagAction, { kind: "derive" }>) => void
+  onRun: (action: FlagAction) => void
 }) {
   if (action.kind === "open") {
     return <Button asChild size="sm" variant="outline"><Link href={action.href}>{action.label}</Link></Button>
   }
-  const key = `${action.sourceId}|${action.target.key}`
-  const busy = busyKey === key
+  const busy = busyKey === actionKey(action)
   return (
-    <Button size="sm" variant="outline" disabled={busyKey !== null} onClick={() => onDerive(action)}>
-      {busy ? "Création..." : action.label}
+    <Button size="sm" variant="outline" disabled={busyKey !== null} onClick={() => onRun(action)}>
+      {busy ? "En cours..." : action.label}
     </Button>
   )
 }
@@ -71,7 +92,10 @@ export function SalesOverview() {
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [filter, setFilter] = useState("all")
+  const [stage, setStage] = useState<Stage | null>(null)
+  const [owner, setOwner] = useState<"all" | Owner>("all")
+  const [cratesOnly, setCratesOnly] = useState(false)
+  const [today] = useState(localToday)
   const [expanded, setExpanded] = useState<string | null>(null)
 
   useEffect(() => {
@@ -85,25 +109,38 @@ export function SalesOverview() {
   const affaires = useMemo(() => {
     if (!data) return []
     const documents = data.documents.filter((d) => selectedOrgId === "all" || d.organizationId === selectedOrgId)
-    return groupAffaires({ ...data, documents })
-  }, [data, selectedOrgId])
+    return groupAffaires({ ...data, documents }, today)
+  }, [data, selectedOrgId, today])
 
-  const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [
-    f.value,
-    f.keys ? affaires.filter((a) => a.flags.some((fl) => f.keys?.includes(fl.key))).length : affaires.length,
-  ])), [affaires])
+  const pipeline = useMemo(() => PIPELINE.map((p) => {
+    const inStage = affaires.filter((a) => a.stage === p.stage)
+    return { ...p, count: inStage.length, amount: inStage.reduce((sum, a) => sum + (a.amount ?? 0), 0) }
+  }), [affaires])
 
-  const rows = useMemo(() => {
-    const keys = FILTERS.find((f) => f.value === filter)?.keys
-    return keys ? affaires.filter((a) => a.flags.some((fl) => keys.includes(fl.key))) : affaires
-  }, [affaires, filter])
+  const cratesCount = useMemo(() => affaires.filter((a) => a.flags.some((f) => f.key === "crates")).length, [affaires])
 
-  const derive = useCallback(async (action: Extract<FlagAction, { kind: "derive" }>) => {
-    setBusyKey(`${action.sourceId}|${action.target.key}`)
+  // Most recent activity first (already sorted), our move before the customer's.
+  const rows = useMemo(() => affaires
+    .filter((a) => (stage === null || a.stage === stage)
+      && (owner === "all" || a.owner === owner)
+      && (!cratesOnly || a.flags.some((f) => f.key === "crates")))
+    .sort((a, b) => Number(a.owner !== "us") - Number(b.owner !== "us")),
+  [affaires, stage, owner, cratesOnly])
+
+  const run = useCallback(async (action: FlagAction) => {
+    if (action.kind === "open") return
+    if (action.kind === "cancel" && !window.confirm(action.confirm)) return
+    setBusyKey(actionKey(action))
     setActionError(null)
     try {
-      const id = await deriveDocument(action.sourceId, action.target)
-      router.push(docHref({ id, kind: action.target.kind, subtype: action.target.subtype }))
+      if (action.kind === "derive") {
+        const id = await deriveDocument(action.sourceId, action.target)
+        router.push(docHref({ id, kind: action.target.kind, subtype: action.target.subtype }))
+        return
+      }
+      await cancelDocument(action.documentId)
+      setData(await loadSalesProcess())
+      setBusyKey(null)
     } catch (err) {
       setActionError(errorMessage(err, "L'opération a échoué"))
       setBusyKey(null)
@@ -117,12 +154,42 @@ export function SalesOverview() {
     <div className="space-y-4">
       <SectionTabs tabs={SALES_TABS} />
       <h1 className="text-2xl font-bold">Ventes</h1>
-      <div className="flex flex-wrap gap-2">
-        {FILTERS.map((f) => (
-          <Button key={f.value} size="sm" variant={filter === f.value ? "default" : "outline"} onClick={() => setFilter(f.value)}>
-            {f.label} ({counts[f.value] ?? 0})
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-7">
+        {pipeline.map((p) => (
+          <Fragment key={p.stage}>
+            <button
+              type="button"
+              onClick={() => setStage(stage === p.stage ? null : p.stage)}
+              className={cn(
+                "rounded-md border p-3 text-left transition-colors hover:bg-muted",
+                stage === p.stage && "border-primary bg-muted ring-1 ring-primary",
+              )}
+            >
+              <div className="text-sm text-muted-foreground">{p.label}</div>
+              <div className="text-2xl font-bold">{p.count}</div>
+              <div className="text-sm">{money(p.amount)}</div>
+            </button>
+            {p.stage === "invoice" && (
+              <div className="cursor-not-allowed rounded-md border border-dashed p-3 text-left opacity-50">
+                <div className="text-sm text-muted-foreground">À encaisser</div>
+                <div className="text-sm">bientôt</div>
+              </div>
+            )}
+          </Fragment>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {OWNER_FILTERS.map((f) => (
+          <Button key={f.value} size="sm" variant={owner === f.value ? "default" : "outline"} onClick={() => setOwner(f.value)}>
+            {f.label}
           </Button>
         ))}
+        <Button size="sm" variant={cratesOnly ? "default" : "outline"} onClick={() => setCratesOnly(!cratesOnly)}>
+          Casiers à récupérer ({cratesCount})
+        </Button>
+        {(stage !== null || cratesOnly) && (
+          <Button size="sm" variant="ghost" onClick={() => { setStage(null); setCratesOnly(false) }}>Tout</Button>
+        )}
       </div>
       {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}
       {actionError && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{actionError}</div>}
@@ -158,12 +225,12 @@ export function SalesOverview() {
                     <TableCell><CratesCell a={a} /></TableCell>
                     <TableCell className="text-right">{a.amount === null ? "-" : money(a.amount)}</TableCell>
                     <TableCell onClick={(e) => e.stopPropagation()}>
-                      <FlagWithButton flag={a.flags[0]} busyKey={busyKey} onDerive={derive} />
+                      <FlagWithButton flag={a.flags[0]} busyKey={busyKey} onRun={run} />
                     </TableCell>
                   </TableRow>
                   {expanded === a.id && (
                     <TableRow className="bg-muted/30 hover:bg-muted/30">
-                      <TableCell colSpan={columns}><Timeline a={a} busyKey={busyKey} onDerive={derive} /></TableCell>
+                      <TableCell colSpan={columns}><Timeline a={a} busyKey={busyKey} onRun={run} /></TableCell>
                     </TableRow>
                   )}
                 </Fragment>
@@ -176,16 +243,17 @@ export function SalesOverview() {
   )
 }
 
-function FlagWithButton({ flag, busyKey, onDerive }: {
+function FlagWithButton({ flag, busyKey, onRun }: {
   flag: Flag | undefined
   busyKey: string | null
-  onDerive: (action: Extract<FlagAction, { kind: "derive" }>) => void
+  onRun: (action: FlagAction) => void
 }) {
   if (!flag) return <span className="text-muted-foreground">-</span>
   return (
     <div className="flex flex-wrap items-center gap-2">
+      <OwnerTag flag={flag} />
       <FlagBadge flag={flag} />
-      {flag.action && <FlagButton action={flag.action} busyKey={busyKey} onDerive={onDerive} />}
+      {flag.actions.map((action) => <FlagButton key={action.label} action={action} busyKey={busyKey} onRun={onRun} />)}
     </div>
   )
 }
@@ -228,10 +296,10 @@ function CratesCell({ a }: { a: Affaire }) {
   return a.cratesToCollect > 0 ? <span>{a.cratesToCollect} à récupérer</span> : <span className="text-muted-foreground">Rendus</span>
 }
 
-function Timeline({ a, busyKey, onDerive }: {
+function Timeline({ a, busyKey, onRun }: {
   a: Affaire
   busyKey: string | null
-  onDerive: (action: Extract<FlagAction, { kind: "derive" }>) => void
+  onRun: (action: FlagAction) => void
 }) {
   return (
     <div className="grid gap-4 py-2 md:grid-cols-2">
@@ -250,8 +318,9 @@ function Timeline({ a, busyKey, onDerive }: {
         <div className="font-medium">À faire</div>
         {a.flags.map((f, i) => (
           <div key={`${f.key}-${i}`} className="flex flex-wrap items-center gap-2">
+            <OwnerTag flag={f} />
             <FlagBadge flag={f} />
-            {f.action && <FlagButton action={f.action} busyKey={busyKey} onDerive={onDerive} />}
+            {f.actions.map((action) => <FlagButton key={action.label} action={action} busyKey={busyKey} onRun={onRun} />)}
           </div>
         ))}
       </div>

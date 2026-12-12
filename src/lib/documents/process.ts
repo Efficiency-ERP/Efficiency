@@ -23,11 +23,18 @@ export type ProcessDocument = {
 // from = the newer document, to = the document it comes from.
 export type ProcessLink = { fromId: string; toId: string; type: string }
 
-export type FlagKey = "draft" | "create_order" | "deliver" | "crates" | "invoice" | "done" | "cancelled"
+export type FlagKey = "draft" | "awaiting_client" | "deliver" | "crates" | "invoice" | "done" | "cancelled" | "lost"
+
+// Who has to move: "us" (our move) or "client" (we are waiting on the customer).
+export type Owner = "us" | "client"
+
+// Where an affaire stands in the sales pipeline (see stageOf).
+export type Stage = "draft" | "quote" | "deliver" | "invoice" | "done" | "lost"
 
 export type FlagAction =
   | { kind: "open"; label: string; href: string }
   | { kind: "derive"; label: string; sourceId: string; target: DocType }
+  | { kind: "cancel"; label: string; documentId: string; confirm: string }
 
 export type Flag = {
   key: FlagKey
@@ -35,7 +42,8 @@ export type Flag = {
   detail?: string
   hint?: string                              // tooltip
   tone: "amber" | "blue" | "violet" | "slate" | "green" | "muted"
-  action?: FlagAction
+  owner: Owner
+  actions: FlagAction[]
 }
 
 export type Affaire = {
@@ -53,6 +61,8 @@ export type Affaire = {
   cratesToCollect: number
   hasCrates: boolean                         // some delivered crates
   flags: Flag[]
+  stage: Stage
+  owner: Owner | null                        // owner of the first flag; null once closed
 }
 
 export type ProcessInput = {
@@ -70,7 +80,8 @@ const isSubtype = (d: ProcessDocument, subtype: string) => d.kind === "stock" &&
 
 // ---- grouping ----------------------------------------------------------------
 
-export function groupAffaires(input: ProcessInput): Affaire[] {
+// today: "YYYY-MM-DD", passed in so this stays pure.
+export function groupAffaires(input: ProcessInput, today: string): Affaire[] {
   const { documents, links, returnableArticleIds } = input
   const byId = new Map(documents.map((d) => [d.id, d]))
   const parent = new Map<string, string>()
@@ -93,7 +104,7 @@ export function groupAffaires(input: ProcessInput): Affaire[] {
   const affaires = [...groups.values()].map((docs) => {
     const sorted = [...docs].sort(byDate)
     const ids = new Set(sorted.map((d) => d.id))
-    return buildAffaire(sorted, usable.filter((l) => ids.has(l.fromId)), returnableArticleIds)
+    return buildAffaire(sorted, usable.filter((l) => ids.has(l.fromId)), returnableArticleIds, today)
   })
   // Most recent activity first.
   return affaires.sort((a, b) => lastDate(b).localeCompare(lastDate(a)))
@@ -101,7 +112,7 @@ export function groupAffaires(input: ProcessInput): Affaire[] {
 
 const lastDate = (a: Affaire) => a.documents[a.documents.length - 1].date
 
-function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], returnable: Set<string>): Affaire {
+function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], returnable: Set<string>, today: string): Affaire {
   const quotes = documents.filter((d) => d.kind === "quote")
   const orders = documents.filter((d) => d.kind === "order")
   const deliveries = documents.filter((d) => isSubtype(d, "delivery"))
@@ -119,9 +130,9 @@ function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], return
     contactName: documents.find((d) => d.contactName)?.contactName ?? "",
     quotes, orders, deliveries, links, amount,
     linesToDeliver: 0, orderLinesTotal: 0, cratesToCollect: 0, hasCrates: false,
-    flags: [],
+    flags: [], stage: "draft", owner: null,
   }
-  const ctx: Context = { returnable, byId: new Map(documents.map((d) => [d.id, d])) }
+  const ctx: Context = { returnable, today, byId: new Map(documents.map((d) => [d.id, d])) }
   const progress = orderProgress(draft, ctx)
   draft.linesToDeliver = progress.reduce((s, p) => s + p.remaining.length, 0)
   draft.orderLinesTotal = progress.reduce((s, p) => s + p.total, 0)
@@ -129,12 +140,14 @@ function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], return
   draft.cratesToCollect = crates.toCollect
   draft.hasCrates = crates.delivered > 0
   draft.flags = withClosingFlag(FLAG_RULES.flatMap((rule) => rule(draft, ctx)), draft)
+  draft.stage = stageOf(draft)
+  draft.owner = draft.stage === "done" || draft.stage === "lost" ? null : draft.flags[0]?.owner ?? null
   return draft
 }
 
 // ---- measures ------------------------------------------------------------------
 
-type Context = { returnable: Set<string>; byId: Map<string, ProcessDocument> }
+type Context = { returnable: Set<string>; today: string; byId: Map<string, ProcessDocument> }
 
 type OrderProgress = { order: ProcessDocument; total: number; remaining: string[] }
 
@@ -179,6 +192,7 @@ function crateBalance(a: Affaire, ctx: Context): { delivered: number; toCollect:
 // Each rule returns the flags it raises for an affaire. The list is ordered: the
 // first flag of an affaire is its "Prochaine étape". To add a flag (e.g. "À
 // encaisser"), write a rule and put it in the right place of FLAG_RULES.
+// "À encaisser" (owner client, with a due date / "en retard") arrives with payments.
 
 type FlagRule = (a: Affaire, ctx: Context) => Flag[]
 
@@ -188,10 +202,16 @@ const draftRule: FlagRule = (a) =>
     label: "Brouillon à émettre",
     detail: docTypeOf(d).singular,
     tone: "amber" as const,
-    action: { kind: "open" as const, label: "Ouvrir", href: docHref(d) },
+    owner: "us" as const,
+    actions: [{ kind: "open" as const, label: "Ouvrir", href: docHref(d) }],
   }))
 
-const createOrderRule: FlagRule = (a) =>
+const DAY_MS = 24 * 60 * 60 * 1000
+const daysBetween = (from: string, to: string) =>
+  Math.max(0, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS))
+
+// An issued quote with no live order: we wait for the customer.
+const awaitingClientRule: FlagRule = (a, ctx) =>
   a.quotes.filter((q) => q.status === "issued").flatMap((q) => {
     const hasOrder = a.links.some((l) => {
       if (l.type !== "derived_from" || l.toId !== q.id) return false
@@ -199,12 +219,20 @@ const createOrderRule: FlagRule = (a) =>
       return !!order && order.status !== "cancelled"
     })
     if (hasOrder) return []
+    const days = daysBetween(q.date, ctx.today)
     return [{
-      key: "create_order" as const,
-      label: "Commande à créer",
-      detail: q.number ?? undefined,
+      key: "awaiting_client" as const,
+      label: "En attente du client",
+      detail: days === 0 ? "aujourd'hui" : `depuis ${days} j`,
       tone: "blue" as const,
-      action: { kind: "derive" as const, label: "Créer la commande", sourceId: q.id, target: DOC_TYPES.order },
+      owner: "client" as const,
+      actions: [
+        { kind: "derive" as const, label: "Commande reçue", sourceId: q.id, target: DOC_TYPES.order },
+        {
+          kind: "cancel" as const, label: "Refusé", documentId: q.id,
+          confirm: "Le client a refusé ce devis ? Le devis sera clos comme perdu.",
+        },
+      ],
     }]
   })
 
@@ -218,9 +246,10 @@ const deliverRule: FlagRule = (a, ctx) =>
       label: "À livrer",
       detail: `${n} ligne${n > 1 ? "s" : ""}`,
       tone: "violet" as const,
-      action: draftDelivery
+      owner: "us" as const,
+      actions: [draftDelivery
         ? { kind: "open" as const, label: "Ouvrir le BL", href: docHref(draftDelivery) }
-        : { kind: "derive" as const, label: "Créer le BL", sourceId: p.order.id, target: DOC_TYPES.delivery },
+        : { kind: "derive" as const, label: "Créer le BL", sourceId: p.order.id, target: DOC_TYPES.delivery }],
     }
   })
 
@@ -236,11 +265,12 @@ const cratesRule: FlagRule = (a, ctx) => {
     key: "crates" as const,
     label: `${toCollect} casier${toCollect > 1 ? "s" : ""} à récupérer`,
     tone: "slate" as const,
-    action: draftBack
-      ? { kind: "open" as const, label: "Ouvrir le retour", href: docHref(draftBack) }
+    owner: "client" as const,
+    actions: draftBack
+      ? [{ kind: "open" as const, label: "Ouvrir le retour", href: docHref(draftBack) }]
       : latest
-        ? { kind: "derive" as const, label: "Retour casiers", sourceId: latest.id, target: DOC_TYPES.returnable_back }
-        : undefined,
+        ? [{ kind: "derive" as const, label: "Retour casiers", sourceId: latest.id, target: DOC_TYPES.returnable_back }]
+        : [],
   }]
 }
 
@@ -251,15 +281,44 @@ const invoiceRule: FlagRule = (a) =>
       label: "À facturer",
       hint: "La facturation arrive avec l'étape suivante",
       tone: "green" as const,
+      owner: "us" as const,
+      actions: [],
     }]
     : []
 
-const FLAG_RULES: FlagRule[] = [draftRule, createOrderRule, deliverRule, cratesRule, invoiceRule]
+const FLAG_RULES: FlagRule[] = [draftRule, awaitingClientRule, deliverRule, cratesRule, invoiceRule]
 
-// Finished or cancelled: only when no rule above raised anything.
-export function withClosingFlag(flags: Flag[], a: Pick<Affaire, "documents">): Flag[] {
+// Finished, lost or cancelled: only when no rule above raised anything.
+export function withClosingFlag(flags: Flag[], a: Pick<Affaire, "documents" | "quotes" | "orders">): Flag[] {
   if (flags.length > 0) return flags
-  if (a.documents.every((d) => d.status === "cancelled")) return [{ key: "cancelled", label: "Annulé", tone: "muted" }]
-  if (a.documents.some((d) => d.status === "issued")) return [{ key: "done", label: "Terminé", tone: "green" }]
+  if (a.documents.every((d) => d.status === "cancelled")) {
+    return a.quotes.length > 0 && a.orders.length === 0
+      ? [{ key: "lost", label: "Perdu", tone: "muted", owner: "us", actions: [] }]
+      : [{ key: "cancelled", label: "Annulé", tone: "muted", owner: "us", actions: [] }]
+  }
+  if (a.documents.some((d) => d.status === "issued")) {
+    return [{ key: "done", label: "Terminé", tone: "green", owner: "us", actions: [] }]
+  }
   return flags
+}
+
+// ---- pipeline stage ------------------------------------------------------------------
+// The single rule placing an affaire in the pipeline, from its flags and documents:
+//  - "lost":    closed as Perdu or Annulé
+//  - "done":    closed as Terminé
+//  - "draft":   nothing issued yet (only draft documents), or only drafts left to issue
+//  - "deliver": any "À livrer" flag (ours, takes priority over what follows)
+//  - "invoice": "À facturer" and nothing to deliver
+//  - "quote":   "En attente du client" and nothing of ours pending except drafts
+//  - otherwise "done" (e.g. only crates to collect, which always come with À facturer)
+export function stageOf(a: Pick<Affaire, "documents" | "flags">): Stage {
+  const has = (key: FlagKey) => a.flags.some((f) => f.key === key)
+  if (has("lost") || has("cancelled")) return "lost"
+  if (has("done")) return "done"
+  if (!a.documents.some((d) => d.status === "issued")) return "draft"
+  if (has("deliver")) return "deliver"
+  if (has("invoice")) return "invoice"
+  if (has("awaiting_client")) return "quote"
+  if (has("draft")) return "draft"
+  return "done"
 }
