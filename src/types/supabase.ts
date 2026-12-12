@@ -741,13 +741,6 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "document_deliveries_driver_contact_id_fkey"
-            columns: ["driver_contact_id"]
-            isOneToOne: false
-            referencedRelation: "contacts"
-            referencedColumns: ["id"]
-          },
-          {
             foreignKeyName: "document_deliveries_created_by_fkey"
             columns: ["created_by"]
             isOneToOne: false
@@ -759,6 +752,13 @@ export type Database = {
             columns: ["document_id"]
             isOneToOne: true
             referencedRelation: "documents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "document_deliveries_driver_contact_id_fkey"
+            columns: ["driver_contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
             referencedColumns: ["id"]
           },
         ]
