@@ -175,6 +175,9 @@ create table public.document_financials (
 -- ---------------------------------------------------------------------
 -- document_deliveries: transport details of a delivery note. Editable
 -- after issue (filled in when the goods arrive).
+-- DEVIATION (agreed 12 Dec): the driver is a contact (an employee or a
+-- carrier), not free text. The address is a text copy, filled from the
+-- customer's delivery or billing address, so a printed note never changes.
 -- ---------------------------------------------------------------------
 create table public.document_deliveries (
   id                uuid primary key default gen_random_uuid(),
@@ -182,12 +185,13 @@ create table public.document_deliveries (
   created_by        uuid references public.users(id) default auth.uid(),
   updated_at        timestamptz not null default now(),
   document_id       uuid not null unique references public.documents(id) on delete cascade,
-  driver            text,
+  driver_contact_id uuid references public.contacts(id) on delete restrict,
   vehicle           text,
   delivery_address  text,
   received_by       text,
   delivered_at      timestamptz
 );
+create index on public.document_deliveries (driver_contact_id);
 
 -- ---------------------------------------------------------------------
 -- document_links: from = the newer document, to = the one it comes from.
@@ -325,6 +329,22 @@ begin
 end $$;
 create trigger same_tenant before insert or update of contact_id, organization_id on public.documents
   for each row execute function private.documents_same_tenant();
+
+-- The driver must be a contact of the same tenant.
+create or replace function private.document_deliveries_same_tenant()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.driver_contact_id is not null and
+     (select tenant_id from public.contacts where id = new.driver_contact_id)
+     is distinct from (select o.tenant_id from public.documents d
+                         join public.organizations o on o.id = d.organization_id
+                        where d.id = new.document_id) then
+    raise exception 'document_deliveries: driver is not in the company''s tenant';
+  end if;
+  return new;
+end $$;
+create trigger same_tenant before insert or update of driver_contact_id, document_id on public.document_deliveries
+  for each row execute function private.document_deliveries_same_tenant();
 
 -- Children of a document change only while it is a draft.
 create or replace function private.document_children_guard()

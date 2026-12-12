@@ -65,6 +65,16 @@ slice is under test the file is edited in place and preview is rebuilt from it. 
 17. **Crates per customer** (`returnable_balances`): delivered minus returned, netted per contact and container.
     Positive = the customer holds ours.
 
+18. **Services and expenses never go on a stock document** (12 Dec). An article is stocked when it, or its category,
+    has a stock account. Delivery notes and returns refuse other articles; making one from an order skips them.
+    After an order, stock lines lead to "À livrer" and service lines straight to "À facturer".
+19. **The driver is a contact** (DEVIATION, agreed 12 Dec): `document_deliveries.driver_contact_id`, an employee or a
+    carrier of the same group, replaces the free-text driver.
+20. **The delivery address is filled from the customer** (12 Dec): its first delivery address, else its billing
+    address, kept as a text copy on the note so a printed note never changes.
+21. **Ventes is a pipeline seen from our side** (12 Dec): each sale shows its stage and who acts next ("À nous" /
+    "Chez le client"). A sent quote waits on the customer ("Commande reçue" / "Refusé"); a refused quote is "Perdu".
+
 ## Open items
 
 - **Opening stock** is entered with a stock correction (`AJ`) for now; the stock slice brings inventory and its screen.

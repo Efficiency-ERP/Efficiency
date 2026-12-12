@@ -104,7 +104,9 @@ values
   ('d0000000-0000-4000-8000-000000000202','d0000000-0000-4000-8000-000000000001','company','Moulins du Sahel SARL','Moulins du Sahel','5555555/F/M/000','Sousse','+216 73 200 202','commandes@moulins.demo','[]'),
   ('d0000000-0000-4000-8000-000000000203','d0000000-0000-4000-8000-000000000001','company','Torréfaction Carthage SARL','Torréfaction Carthage','6666666/G/M/000','Ben Arous','+216 71 200 203',null,'[]'),
   ('d0000000-0000-4000-8000-000000000204','d0000000-0000-4000-8000-000000000001','company','Laiterie Centrale SA','Laiterie Centrale','7777777/H/M/000','Mateur','+216 72 200 204',null,'[]'),
-  ('d0000000-0000-4000-8000-000000000301','d0000000-0000-4000-8000-000000000001','company','Immobilière Lac SA','Immobilière Lac','8888888/I/M/000','Les Berges du Lac','+216 71 300 301',null,'[]');
+  ('d0000000-0000-4000-8000-000000000301','d0000000-0000-4000-8000-000000000001','company','Immobilière Lac SA','Immobilière Lac','8888888/I/M/000','Les Berges du Lac','+216 71 300 301',null,'[]'),
+  ('d0000000-0000-4000-8000-000000000151','d0000000-0000-4000-8000-000000000001','individual','Hédi Gharbi','Hédi Gharbi (chauffeur)',null,'Tunis','+216 98 400 401',null,'[]'),
+  ('d0000000-0000-4000-8000-000000000152','d0000000-0000-4000-8000-000000000001','company','Transports Rapides SARL','Transports Rapides','9999999/J/M/000','Zone industrielle, Ben Arous','+216 71 400 402',null,'[]');
 
 insert into public.contact_roles (contact_id, role) values
   ('d0000000-0000-4000-8000-000000000101','customer'),
@@ -116,7 +118,9 @@ insert into public.contact_roles (contact_id, role) values
   ('d0000000-0000-4000-8000-000000000203','supplier'),
   ('d0000000-0000-4000-8000-000000000204','supplier'),
   ('d0000000-0000-4000-8000-000000000204','customer'),        -- both: buys pastries, sells milk
-  ('d0000000-0000-4000-8000-000000000301','landlord');
+  ('d0000000-0000-4000-8000-000000000301','landlord'),
+  ('d0000000-0000-4000-8000-000000000151','employee'),
+  ('d0000000-0000-4000-8000-000000000152','carrier');
 
 -- Terms differ per company: the hotel pays the café at 30 days, the pâtisserie at 60.
 insert into public.contact_terms (organization_id, contact_id, payment_terms_days, payment_method, credit_limit, status, discount_percent)
@@ -212,6 +216,10 @@ from (values
   ('d0000000-0000-4000-8000-000000000703','d0000000-0000-4000-8000-000000000511',35.000, 1),
   ('d0000000-0000-4000-8000-000000000703','d0000000-0000-4000-8000-000000000512',80.000, 1)
 ) as v(pl, art, price, minq);
+
+-- The hotel has a goods entrance: the delivery note's address comes from here.
+update public.contacts set delivery_addresses = '["Entrée marchandises, rue de Rome, Tunis"]'
+ where id = 'd0000000-0000-4000-8000-000000000101';
 
 -- The hotel buys from the café on the hotel price list.
 update public.contact_terms set price_list_id = 'd0000000-0000-4000-8000-000000000702'
