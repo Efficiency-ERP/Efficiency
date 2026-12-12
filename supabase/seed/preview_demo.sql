@@ -11,6 +11,15 @@
 do $$
 declare t uuid := 'd0000000-0000-4000-8000-000000000001';
 begin
+  -- documents and stock (slice 2): issued documents are protected, so lift the guard for the wipe
+  perform set_config('efficiency.doc_write', 'on', true);
+  delete from public.stock_movements where organization_id in (select id from public.organizations where tenant_id = t);
+  delete from public.stock_balances  where organization_id in (select id from public.organizations where tenant_id = t);
+  delete from public.document_links  where from_document_id in
+    (select d.id from public.documents d join public.organizations o on o.id = d.organization_id where o.tenant_id = t);
+  delete from public.documents       where organization_id in (select id from public.organizations where tenant_id = t);
+  delete from public.document_series where organization_id in (select id from public.organizations where tenant_id = t);
+  perform set_config('efficiency.doc_write', 'off', true);
   delete from public.price_list_items where price_list_id in
     (select pl.id from public.price_lists pl join public.organizations o on o.id = pl.organization_id where o.tenant_id = t);
   delete from public.price_lists where organization_id in (select id from public.organizations where tenant_id = t);
@@ -207,3 +216,52 @@ from (values
 -- The hotel buys from the café on the hotel price list.
 update public.contact_terms set price_list_id = 'd0000000-0000-4000-8000-000000000702'
  where organization_id = 'd0000000-0000-4000-8000-0000000000c1' and contact_id = 'd0000000-0000-4000-8000-000000000101';
+
+-- ---- documents and stock (slice 2) -----------------------------------
+-- Issued as the admin, the way the screens do it.
+select set_config('request.jwt.claim.sub', 'd0000000-0000-4000-8000-0000000000a1', false),
+       set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-0000000000a1","role":"authenticated"}', false);
+
+-- Opening stock: one correction (in) per company on the 1st of the month, at cost.
+insert into public.documents (id, organization_id, kind, subtype, date) values
+  ('d0000000-0000-4000-8000-000000000801','d0000000-0000-4000-8000-0000000000c1','stock','correction', date_trunc('month', current_date)::date),
+  ('d0000000-0000-4000-8000-000000000802','d0000000-0000-4000-8000-0000000000c2','stock','correction', date_trunc('month', current_date)::date);
+insert into public.document_lines (id, document_id, position, article_id, quantity, direction)
+select v.id::uuid, v.doc::uuid, v.pos, v.art::uuid, v.qty, 'in'
+from (values
+  ('d0000000-0000-4000-8000-000000000811','d0000000-0000-4000-8000-000000000801',1,'d0000000-0000-4000-8000-000000000501', 240),
+  ('d0000000-0000-4000-8000-000000000812','d0000000-0000-4000-8000-000000000801',2,'d0000000-0000-4000-8000-000000000502', 480),
+  ('d0000000-0000-4000-8000-000000000813','d0000000-0000-4000-8000-000000000801',3,'d0000000-0000-4000-8000-000000000503',  40),
+  ('d0000000-0000-4000-8000-000000000814','d0000000-0000-4000-8000-000000000801',4,'d0000000-0000-4000-8000-000000000504',  25),
+  ('d0000000-0000-4000-8000-000000000815','d0000000-0000-4000-8000-000000000801',5,'d0000000-0000-4000-8000-000000000505',  60),
+  ('d0000000-0000-4000-8000-000000000821','d0000000-0000-4000-8000-000000000802',1,'d0000000-0000-4000-8000-000000000506', 100),
+  ('d0000000-0000-4000-8000-000000000822','d0000000-0000-4000-8000-000000000802',2,'d0000000-0000-4000-8000-000000000507',  50),
+  ('d0000000-0000-4000-8000-000000000823','d0000000-0000-4000-8000-000000000802',3,'d0000000-0000-4000-8000-000000000508', 200)
+) as v(id, doc, pos, art, qty);
+insert into public.document_line_prices (line_id, unit_price)
+select v.line::uuid, v.cost
+from (values
+  ('d0000000-0000-4000-8000-000000000811', 0.450), ('d0000000-0000-4000-8000-000000000812', 0.900),
+  ('d0000000-0000-4000-8000-000000000813', 3.000), ('d0000000-0000-4000-8000-000000000814', 28.000),
+  ('d0000000-0000-4000-8000-000000000815', 1.350), ('d0000000-0000-4000-8000-000000000821', 0.950),
+  ('d0000000-0000-4000-8000-000000000822', 1.400), ('d0000000-0000-4000-8000-000000000823', 0.600)
+) as v(line, cost);
+select public.issue_document('d0000000-0000-4000-8000-000000000801'),
+       public.issue_document('d0000000-0000-4000-8000-000000000802');
+
+-- An issued quote from the café to the hotel (2 crates of soda + the crates), ready to become an order.
+insert into public.documents (id, organization_id, kind, contact_id) values
+  ('d0000000-0000-4000-8000-000000000851','d0000000-0000-4000-8000-0000000000c1','quote','d0000000-0000-4000-8000-000000000101');
+insert into public.document_financials (document_id, payment_terms) values
+  ('d0000000-0000-4000-8000-000000000851', 'Paiement à 30 jours, par virement');
+insert into public.document_lines (id, document_id, position, article_id, quantity, packaging_id) values
+  ('d0000000-0000-4000-8000-000000000861','d0000000-0000-4000-8000-000000000851',1,'d0000000-0000-4000-8000-000000000502',2,'d0000000-0000-4000-8000-000000000602'),
+  ('d0000000-0000-4000-8000-000000000862','d0000000-0000-4000-8000-000000000851',2,'d0000000-0000-4000-8000-000000000503',2,null),
+  ('d0000000-0000-4000-8000-000000000863','d0000000-0000-4000-8000-000000000851',3,'d0000000-0000-4000-8000-000000000501',12,'d0000000-0000-4000-8000-000000000601');
+insert into public.document_line_prices (line_id, unit_price)
+select l.id, public.default_unit_price(d.organization_id, d.contact_id, l.article_id, l.base_quantity, d.date)
+  from public.document_lines l join public.documents d on d.id = l.document_id
+ where l.document_id = 'd0000000-0000-4000-8000-000000000851';
+select public.issue_document('d0000000-0000-4000-8000-000000000851');
+
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
