@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ArticlePackagingCard } from "@/components/article-packaging-card"
+import { ArticleStockCard } from "@/components/article-stock-card"
 import { ArticlePricesCard } from "@/components/article-prices-card"
 import { frLabel, organizationName } from "@/lib/labels"
 import { getDefaultPrices } from "@/lib/supabase/articles"
@@ -127,6 +128,7 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
         </Card>
       </div>
 
+      <ArticleStockCard article={article} />
       <ArticlePricesCard article={article} />
       <ArticlePackagingCard article={article} editable={false} />
     </div>

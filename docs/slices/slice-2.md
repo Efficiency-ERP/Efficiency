@@ -35,7 +35,9 @@ slice is under test the file is edited in place and preview is rebuilt from it. 
    opposite movements at the same cost, dated today. Issued invoices will not be cancellable (a credit note instead).
 6. **Links run from the newer document to its source:** order `derived_from` quote, delivery note `fulfils` order,
    return `derived_from` delivery note. A delivery made from an order takes only what is still to deliver, per
-   article and packaging; it can be split into several delivery notes.
+   article and packaging; it can be split into several delivery notes. A stock document copies article lines only
+   (free-text lines stay on the quote or order); a return of crates copies only the returnable articles, a customer
+   return only the other goods.
 7. **Quote validity:** no expiry date (decided 12 Dec).
 
 ### Prices
@@ -80,7 +82,8 @@ On a local Postgres 16 with both migrations and the demo data (12 Dec):
 - Quote to the hotel, 2 crates of soda at 1.900 with a 10 % discount: net 82.080, FODEC 0.821, VAT 15.751; the crate
   deposit line has no discount. Total 108.652.
 - Quote → order → two partial delivery notes (the second takes the rest) → 2 crates returned → second delivery
-  cancelled: stock and crate balances correct at each step.
+  cancelled: stock and crate balances correct at each step. The crates return made from a delivery note copies only
+  the crate line.
 - Refused: editing or deleting an issued document, setting a status or number by hand, a delivery dated before the
   last issued one, another company's documents for the member, direct writes to stock tables, actions by anonymous users.
 - Delivering more than in stock: allowed, stock −5 at the last known cost.

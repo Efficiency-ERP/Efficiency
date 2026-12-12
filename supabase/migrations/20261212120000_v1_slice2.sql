@@ -809,7 +809,9 @@ end $$;
 -- Start a new draft from a document: quote → order, order → delivery note,
 -- delivery note → customer return or returned containers. Lines, prices and
 -- (for priced targets) components are copied; an order's delivery takes
--- only what is still to deliver. Runs with the caller's rights.
+-- only what is still to deliver. Stock documents take article lines only:
+-- a customer return the goods, a containers return the returnables.
+-- Runs with the caller's rights.
 create or replace function public.derive_document(
   p_from uuid, p_kind text, p_subtype text default null)
 returns uuid language plpgsql set search_path = '' as $$
@@ -847,6 +849,13 @@ begin
      where dl.document_id = src.id
      order by dl.position, dl.created_at
   loop
+    -- stock documents carry articles only; crates go back on a returnable_back,
+    -- goods on a client_return
+    continue when p_kind = 'stock' and l.article_id is null;
+    continue when p_subtype = 'returnable_back'
+              and not (select a.returnable from public.articles a where a.id = l.article_id);
+    continue when p_subtype = 'client_return'
+              and (select a.returnable from public.articles a where a.id = l.article_id);
     v_qty := l.quantity;
     if v_link = 'fulfils' and l.article_id is not null then
       -- already delivered for this article by issued deliveries of this order
@@ -889,7 +898,7 @@ begin
   perform set_config('efficiency.copying', 'off', true);
 
   if not exists (select 1 from public.document_lines where document_id = v_new) then
-    raise exception 'documents: nothing left to deliver on this order';
+    raise exception 'documents: nothing to copy to this document';
   end if;
 
   insert into public.document_links (from_document_id, to_document_id, type)

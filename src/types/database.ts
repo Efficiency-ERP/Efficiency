@@ -32,6 +32,14 @@ export type ArticlePackaging = Row<"article_packagings">
 export type ArticleBarcode = Row<"article_barcodes">
 export type PriceList = Row<"price_lists">
 export type PriceListItem = Row<"price_list_items">
+export type Document = Row<"documents">
+export type DocumentLine = Row<"document_lines">
+export type DocumentLinePrice = Row<"document_line_prices">
+export type PriceComponent = Row<"price_components">
+export type DocumentFinancials = Row<"document_financials">
+export type DocumentDelivery = Row<"document_deliveries">
+export type StockBalance = Row<"stock_balances">
+export type ReturnableBalance = Database["public"]["Views"]["returnable_balances"]["Row"]
 export type OrganizationArticle = Database["public"]["Views"]["organization_articles"]["Row"]
 
 export type Role = "admin" | "member" | "none"
