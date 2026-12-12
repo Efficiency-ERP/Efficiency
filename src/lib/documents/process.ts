@@ -43,7 +43,7 @@ export type FlagAction =
     kind: "crates_back"; label: string; organizationId: string; contactId: string
     articleId: string; quantity: number; note?: string
   }
-  | { kind: "soon"; label: string; hint: string }      // not available yet: shown disabled
+  | { kind: "soon"; label: string; hint: string }      // not available yet (unused for now; never rendered)
 
 export type Flag = {
   key: FlagKey
@@ -326,8 +326,8 @@ function cancelActions(a: Affaire): FlagAction[] {
   return actions
 }
 
-// The row's single primary button (first action of the first flag that has one) and the
-// other actions of the affaire, for the "▾" menu and the timeline.
+// The row's single primary button (first action of the FIRST flag only; none if that flag
+// has no action) and the other actions of the affaire, for the split button's menu.
 export type ActionItem = { action: FlagAction; flag: Flag | null }
 
 export function affaireActions(a: Affaire): { primary: ActionItem | null; others: ActionItem[] } {
@@ -335,7 +335,7 @@ export function affaireActions(a: Affaire): { primary: ActionItem | null; others
     ...a.flags.flatMap((flag) => flag.actions.map((action) => ({ action, flag }))),
     ...a.cancelActions.map((action) => ({ action, flag: null })),
   ]
-  const primary = a.flags.find((f) => f.actions.length > 0)?.actions[0] ?? null
+  const primary = a.flags[0]?.actions[0] ?? null
   const primaryItem = primary ? all.find((i) => i.action === primary) ?? null : null
   return { primary: primaryItem, others: all.filter((i) => i !== primaryItem) }
 }
@@ -460,7 +460,6 @@ const deliverRule: FlagRule = (a, ctx) =>
         draftDelivery
           ? { kind: "open" as const, label: "Ouvrir le BL", href: docHref(draftDelivery) }
           : { kind: "derive" as const, label: "Créer le BL", sourceId: p.order.id, target: DOC_TYPES.delivery },
-        { kind: "soon" as const, label: "Facturer avant livraison", hint: INVOICE_SOON },
       ],
     }
   })
@@ -513,7 +512,7 @@ const invoiceRule: FlagRule = (a, ctx) => {
     hint: INVOICE_SOON,
     tone: "green" as const,
     owner: "us" as const,
-    actions: [{ kind: "soon" as const, label: "Créer la facture", hint: INVOICE_SOON }],
+    actions: [],                             // invoicing actions ("Créer la facture", "Facturer avant livraison") come with slice 3
   }]
 }
 
