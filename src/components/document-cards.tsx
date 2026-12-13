@@ -20,7 +20,7 @@ export function StatusBadge({ doc }: { doc: { kind: string; subtype: string | nu
   return <Badge variant={variant}>{statusLabel(doc)}</Badge>
 }
 
-// Totals as calculated by the database (quotes and orders).
+// Totals as calculated by the database (quotes, orders and invoices).
 export function TotalsBox({ financials, components = [], taxes = [] }: {
   financials: DocumentFinancials | null
   components?: PriceComponent[]
@@ -56,6 +56,20 @@ export function TotalsBox({ financials, components = [], taxes = [] }: {
   )
 }
 
+// How a linked document relates to this one, by link type and direction.
+// "source": this document comes from / acts on the other; "next": the other comes from this one.
+const LINK_LABELS: Record<string, { source: string; next: string }> = {
+  bills: { source: "Facture de", next: "Facturé par" },
+  corrects: { source: "Corrige", next: "Corrigée par" },
+  moves_stock_for: { source: "Mouvement de stock de", next: "Mouvement de stock :" },
+}
+
+function linkLabel(l: LinkedDocument): string {
+  const known = LINK_LABELS[l.type]
+  if (known) return known[l.relation]
+  return l.relation === "source" ? "Issu de" : "Suite :"
+}
+
 export function LinkedDocuments({ links }: { links: LinkedDocument[] }) {
   if (links.length === 0) return null
   return (
@@ -63,8 +77,8 @@ export function LinkedDocuments({ links }: { links: LinkedDocument[] }) {
       <CardHeader><CardTitle>Documents liés</CardTitle></CardHeader>
       <CardContent className="space-y-2 text-sm">
         {links.map((l) => (
-          <div key={`${l.id}-${l.relation}`} className="flex items-center gap-2">
-            <span className="text-muted-foreground">{l.relation === "source" ? "Issu de" : "Suite :"}</span>
+          <div key={`${l.id}-${l.relation}-${l.type}`} className="flex items-center gap-2">
+            <span className="text-muted-foreground">{linkLabel(l)}</span>
             <Link className="underline hover:no-underline" href={docHref(l)}>
               {docTypeOf(l).singular} {documentNumber(l)}
             </Link>

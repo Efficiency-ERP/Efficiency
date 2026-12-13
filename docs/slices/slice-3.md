@@ -12,8 +12,13 @@ Slice 2 is locked: what this migration changes in slice 2's tables is listed in 
   `document_links.amount` and link types `bills`, `corrects`, `moves_stock_for`.
 - **Database actions:** `create_invoice(sources[])`, `issue_invoice(doc, deliver)`, `create_credit_note(invoice)`,
   `issue_credit_note(doc, restock)`, `create_debit_note(invoice)`; `issue_document` gains the note rules.
-- **Screens:** not built yet (invoice list and page, invoicing from Ventes, credit and debit notes, "facture valant
-  bon de livraison" print, external number on the order).
+- **Database actions (replaced):** `cancel_document` refuses what an invoice covers.
+- **Screens:** Factures (list of invoices, credit and debit notes; "Nouvelle facture" picker from orders, delivery notes
+  or quotes, or a blank invoice); invoice page (due date, service period, "Émettre" / "Émettre et livrer", "Créer un
+  avoir", "Créer une note de débit", amount still due); credit note ("Émettre avec retour en stock", ceiling shown);
+  "Créer la facture" on orders and delivery notes, "Facturer directement" on quotes; customer's order number on the
+  order; prints (FACTURE, FACTURE VALANT BON DE LIVRAISON, AVOIR, NOTE DE DÉBIT, "Votre commande n°"); Ventes:
+  "À facturer" creates the invoice, "Facturer avant livraison", new stage "À encaisser" (due date, late).
 
 ## Decisions
 
@@ -31,7 +36,12 @@ Slice 2 is locked: what this migration changes in slice 2's tables is listed in 
    given by whoever issued the document — the customer's order number now, the supplier's invoice number later.
    Our own documents use `number`.
 7. **Due date** = invoice date + the customer's payment terms in days.
-8. **Purchases are a later slice** (order: 3 invoices, 4 purchases, 5 payments, 6 production and counts).
+8. **What an invoice covers cannot be cancelled** (its orders, delivery notes, stock documents): the invoice is
+   corrected by a credit note. A draft invoice that includes a document is deleted first.
+9. **"À facturer" in Ventes** bills what was delivered (the delivery notes); a whole order once nothing is left to
+   deliver. "Facturer avant livraison" bills an order in full.
+10. **"À encaisser"** stays until payments (slice 5): still due = invoice + debit notes − credit notes.
+11. **Purchases are a later slice** (order: 3 invoices, 4 purchases, 5 payments, 6 production and counts).
 
 ## Checked (local Postgres, then preview)
 
@@ -42,10 +52,21 @@ Slice 2 is locked: what this migration changes in slice 2's tables is listed in 
   cannot be edited or cancelled.
 - Preview, as the demo admin, rolled back: first delivery note invoiced → FA2612-0001, total 120.613, due 2027-01-12.
 
+## Demo data (preview seed)
+
+- S13 Leila: direct invoice 20 days ago, due the same day → À encaisser, en retard.
+- S12 Hôtel: invoiced from its delivery note, credit note for 6 bottles → À encaisser.
+- S11 Snack: draft invoice of the water delivery note → Brouillon à émettre.
+- Left to invoice by hand: S5 grocery, S6 catering (El Wafa), S3 clinic (before delivery), S4 hotel (partly delivered,
+  customer order n° BEL-2291).
+
+## Fixes during test
+
+- `cancel_document` rule added (13 Dec); applied to preview with the same text as the file.
+
 ## Open
 
-- Screens and the demo invoice scenarios in `supabase/seed/preview_demo.sql`.
-- Regenerate `src/types/supabase.ts`.
+- Preview is rebuilt from the final file at lock (as for slice 2).
 
 ## Changes after lock
 

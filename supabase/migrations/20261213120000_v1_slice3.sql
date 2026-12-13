@@ -14,7 +14,8 @@
 --   · The invoice is the hub: it bills orders and delivery notes, notes
 --     correct it, stock documents move stock for it.
 --   · An issued invoice or note is never edited or cancelled: a credit
---     note corrects it. Credit notes never exceed the invoice plus its
+--     note corrects it. Nor is what it covers (its orders, delivery notes,
+--     stock documents). Credit notes never exceed the invoice plus its
 --     debit notes.
 --   · An invoice never moves stock itself. "Deliver now" issues its
 --     delivery note; a credit note "with return" issues a customer return.
@@ -515,6 +516,66 @@ begin
 
   perform set_config('efficiency.doc_write', 'off', true);
   return v_number;
+end $$;
+
+-- cancel_document (slice 2) gains one rule: a document an invoice or credit
+-- note covers is not cancelled (billed by it, or moving stock for it). The
+-- invoice is corrected by a credit note instead; a draft invoice is deleted
+-- first. Otherwise unchanged.
+create or replace function public.cancel_document(p_document uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  d  public.documents;
+  m  record;
+begin
+  select * into d from public.documents where id = p_document for update;
+  if d.id is null or coalesce(private.org_role(d.organization_id), 'none') not in ('admin','member') then
+    raise exception 'documents: not found';
+  end if;
+  if d.status = 'cancelled' then
+    raise exception 'documents: already cancelled';
+  end if;
+  if d.status = 'draft' then
+    raise exception 'documents: a draft is deleted, not cancelled';
+  end if;
+  if d.kind = 'order' and exists (
+       select 1 from public.document_links k
+         join public.documents x on x.id = k.from_document_id
+        where k.to_document_id = d.id and k.type = 'fulfils' and x.status = 'issued') then
+    raise exception 'documents: cancel the delivery notes of this order first';
+  end if;
+  if d.kind = 'invoice' and d.status = 'issued' then
+    raise exception 'documents: an issued invoice cannot be cancelled; make a credit note';
+  end if;
+  if exists (
+       select 1 from public.document_links k
+         join public.documents i on i.id = k.from_document_id and i.kind = 'invoice' and i.status = 'issued'
+        where k.to_document_id = d.id and k.type = 'bills')
+     or exists (
+       select 1 from public.document_links k
+         join public.documents i on i.id = k.to_document_id and i.kind = 'invoice' and i.status = 'issued'
+        where k.from_document_id = d.id and k.type = 'moves_stock_for') then
+    raise exception 'documents: this document is invoiced; correct the invoice with a credit note';
+  end if;
+  if exists (
+       select 1 from public.document_links k
+         join public.documents i on i.id = k.from_document_id and i.kind = 'invoice' and i.status = 'draft'
+        where k.to_document_id = d.id and k.type = 'bills') then
+    raise exception 'documents: a draft invoice includes this document; delete it first';
+  end if;
+
+  perform set_config('efficiency.doc_write', 'on', true);
+  if d.kind = 'stock' and d.status = 'issued' then
+    for m in
+      select * from public.stock_movements where document_id = d.id order by created_at
+    loop
+      perform private.apply_stock_movement(
+        m.organization_id, m.article_id, greatest(current_date, d.date), -m.quantity, m.unit_cost,
+        m.contact_id, m.reason, d.id, m.document_line_id);
+    end loop;
+  end if;
+  update public.documents set status = 'cancelled' where id = d.id;
+  perform set_config('efficiency.doc_write', 'off', true);
 end $$;
 
 -- A stock document for an invoice or credit note: its stocked lines, same

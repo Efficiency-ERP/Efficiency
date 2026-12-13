@@ -1,7 +1,7 @@
 "use client"
 
-// Body of the printable sheet of a sales document (quote, order, delivery note, return).
-// Quotes and orders show prices, discounts, taxes and totals; delivery notes
+// Body of the printable sheet of a sales document (quote, order, delivery note, return, invoice, note).
+// Quotes, orders and invoices show prices, discounts, taxes and totals; delivery notes
 // and returns show quantities and unit prices only. Used by the print page and
 // by the preview of the document screen.
 import { useRef, useState } from "react"
@@ -14,7 +14,7 @@ import { amountInWordsTND } from "@/lib/documents/amount-in-words"
 import { docTypeOf, documentNumber, money } from "@/lib/documents/kinds"
 import { formatAmount } from "@/lib/labels"
 import { createClient } from "@/lib/supabase/client"
-import { getAllPackagings, getDocument, type FullDocument } from "@/lib/supabase/documents"
+import { getAllPackagings, getDocument, getLinkedDocuments, type FullDocument } from "@/lib/supabase/documents"
 import type { ArticlePackaging, Contact, Tax } from "@/types/database"
 
 export type Sheet = {
@@ -23,13 +23,51 @@ export type Sheet = {
   customer: Contact | null
   packagings: ArticlePackaging[]
   taxes: Tax[]
+  extras: SheetExtras
+}
+
+// What a sheet shows from the documents around it.
+export type SheetExtras = {
+  customerOrders: string[]          // the customer's own order numbers (orders billed or delivered)
+  deliveryNumber: string | null     // invoice that also delivered: its delivery note
+  correctedNumber: string | null    // credit and debit notes: the invoice they correct
+}
+
+async function loadExtras(doc: FullDocument["doc"]): Promise<SheetExtras> {
+  const orders = new Set<string>()
+  const add = (n: string | null) => { if (n) orders.add(n) }
+  const extras: SheetExtras = { customerOrders: [], deliveryNumber: null, correctedNumber: null }
+  const isInvoice = doc.kind === "invoice" && doc.subtype === null
+  const isDelivery = doc.kind === "stock" && doc.subtype === "delivery"
+  if (doc.kind === "order") add(doc.external_number)
+  if (isInvoice || isDelivery || doc.kind === "invoice") {
+    const links = await getLinkedDocuments(doc.id)
+    if (isDelivery) for (const l of links) if (l.type === "fulfils" && l.relation === "source" && l.kind === "order") add(l.external_number)
+    if (isInvoice) {
+      extras.deliveryNumber = links.find((l) => l.type === "moves_stock_for" && l.relation === "next" && l.subtype === "delivery")?.number ?? null
+      for (const l of links.filter((x) => x.type === "bills" && x.relation === "source")) {
+        if (l.kind === "order") add(l.external_number)
+        else if (l.kind === "stock") {
+          // a billed delivery note: the orders it fulfils
+          for (const k of await getLinkedDocuments(l.id)) {
+            if (k.type === "fulfils" && k.relation === "source" && k.kind === "order") add(k.external_number)
+          }
+        }
+      }
+    }
+    if (!isInvoice && doc.kind === "invoice") {
+      extras.correctedNumber = links.find((l) => l.type === "corrects" && l.relation === "source")?.number ?? null
+    }
+  }
+  extras.customerOrders = [...orders]
+  return extras
 }
 
 export async function loadSheet(id: string): Promise<Sheet | null> {
   const full = await getDocument(id)
   if (!full) return null
   const supabase = createClient()
-  const [org, customer, packagings, taxes] = await Promise.all([
+  const [org, customer, packagings, taxes, extras] = await Promise.all([
     supabase.from("organizations").select("contact:contacts!organizations_contact_id_fkey(*)")
       .eq("id", full.doc.organization_id).maybeSingle(),
     full.doc.contact_id
@@ -37,6 +75,7 @@ export async function loadSheet(id: string): Promise<Sheet | null> {
       : Promise.resolve({ data: null, error: null }),
     getAllPackagings(),
     supabase.from("taxes").select("*"),
+    loadExtras(full.doc),
   ])
   if (org.error) throw org.error
   if (customer.error) throw customer.error
@@ -47,6 +86,7 @@ export async function loadSheet(id: string): Promise<Sheet | null> {
     customer: customer.data,
     packagings,
     taxes: taxes.data || [],
+    extras,
   }
 }
 
@@ -65,10 +105,20 @@ function Identity({ contact }: { contact: Contact | null }) {
 }
 
 export function DocumentPrint({ sheet }: { sheet: Sheet }) {
-  const { full, company, customer, packagings, taxes } = sheet
+  const { full, company, customer, packagings, taxes, extras } = sheet
   const { doc, financials, delivery } = full
   const type = docTypeOf(doc)
   const calculated = type.calculated
+  const isInvoice = type.key === "invoice"
+  const isNote = type.key === "credit_note" || type.key === "debit_note"
+  const title = type.key === "invoice" ? (extras.deliveryNumber ? "FACTURE VALANT BON DE LIVRAISON" : "FACTURE")
+    : type.key === "credit_note" ? "AVOIR"
+      : type.key === "debit_note" ? "NOTE DE DÉBIT"
+        : type.singular
+  const closingSentence = type.key === "invoice" ? "Arrêté la présente facture à la somme de"
+    : type.key === "credit_note" ? "Arrêté le présent avoir à la somme de"
+      : type.key === "debit_note" ? "Arrêté la présente note de débit à la somme de"
+        : "Arrêté le présent document à la somme de"
   const taxOf = (taxId: string | null) => taxes.find((t) => t.id === taxId)
 
   const lines = full.lines.map((l) => {
@@ -99,9 +149,11 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       <div className="flex justify-between gap-8">
         <Identity contact={company} />
         <div className="space-y-1 text-right">
-          <h1 className="text-2xl font-bold">{type.singular}</h1>
+          <h1 className="text-2xl font-bold">{title}</h1>
           <div className="text-sm">N° {documentNumber(doc)}</div>
           <div className="text-sm">Date : {doc.date}</div>
+          {isInvoice && extras.deliveryNumber && <div className="text-sm">BL n° {extras.deliveryNumber}</div>}
+          {isInvoice && financials?.due_date && <div className="text-sm">Échéance : {financials.due_date}</div>}
         </div>
       </div>
       <div className="mt-6 rounded border p-3">
@@ -109,6 +161,17 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
         <Identity contact={customer} />
         {delivery?.delivery_address && <div className="mt-1 text-sm">Livraison : {delivery.delivery_address}</div>}
       </div>
+      {(isNote && extras.correctedNumber) || (isInvoice && (doc.service_period_start || doc.service_period_end)) || extras.customerOrders.length > 0 ? (
+        <div className="mt-3 space-y-0.5 text-sm">
+          {isNote && extras.correctedNumber && (
+            <div>{type.key === "credit_note" ? "Avoir" : "Note de débit"} sur facture n° {extras.correctedNumber}</div>
+          )}
+          {isInvoice && (doc.service_period_start || doc.service_period_end) && (
+            <div>Période de prestation : du {doc.service_period_start ?? "..."} au {doc.service_period_end ?? "..."}</div>
+          )}
+          {extras.customerOrders.length > 0 && <div>Votre commande n° {extras.customerOrders.join(", ")}</div>}
+        </div>
+      ) : null}
     </div>
   )
 
@@ -178,7 +241,7 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       )}
       {calculated && financials?.total != null && (
         <p className="mt-4 text-sm">
-          Arrêté le présent document à la somme de : <span className="font-semibold">{amountInWordsTND(Number(financials.total))}</span>
+          {closingSentence} : <span className="font-semibold">{amountInWordsTND(Number(financials.total))}</span>
         </p>
       )}
       {calculated && financials?.payment_terms && <p className="mt-2 text-sm">Conditions de paiement : {financials.payment_terms}</p>}

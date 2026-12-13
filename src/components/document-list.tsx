@@ -18,8 +18,9 @@ import { SALES_TABS } from "@/lib/section-tabs-config"
 import { listDocuments, type ListedDocument } from "@/lib/supabase/documents"
 
 // A list of one sales document type (or of the two kinds of returns).
-// `types` lists the document types shown; each gets a "new" button.
-export function DocumentList({ title, types }: { title: string; types: DocType[] }) {
+// `types` lists the document types shown; each gets a "new" button
+// (or only those of `creatable`, e.g. invoices: notes start from an invoice).
+export function DocumentList({ title, types, creatable = types }: { title: string; types: DocType[]; creatable?: DocType[] }) {
   const router = useRouter()
   const { organizations } = useUser()
   const { selectedOrgId } = useOrganizationSelection()
@@ -28,6 +29,7 @@ export function DocumentList({ title, types }: { title: string; types: DocType[]
   const [status, setStatus] = useState("all")
   const calculated = types[0].calculated
   const mixed = types.length > 1
+  const withDueDate = types.some((t) => t.key === "invoice")
 
   useEffect(() => {
     let cancelled = false
@@ -74,6 +76,11 @@ export function DocumentList({ title, types }: { title: string; types: DocType[]
         return total === null || total === undefined ? "-" : money(total)
       },
     } as ColumnDef<ListedDocument>] : []),
+    ...(withDueDate ? [{
+      id: "due_date",
+      header: "Échéance",
+      cell: ({ row }) => row.original.financials?.due_date ?? <span className="text-muted-foreground">-</span>,
+    } as ColumnDef<ListedDocument>] : []),
   ]
 
   return (
@@ -82,8 +89,8 @@ export function DocumentList({ title, types }: { title: string; types: DocType[]
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">{title}</h1>
         <div className="flex gap-2">
-          {types.map((t) => (
-            <Button key={t.key} variant={t === types[0] ? "default" : "outline"} onClick={() => router.push(`${t.route}/new${t.subtype && mixed ? `?type=${t.key}` : ""}`)}>
+          {creatable.map((t) => (
+            <Button key={t.key} variant={t === creatable[0] ? "default" : "outline"} onClick={() => router.push(`${t.route}/new${t.subtype && mixed ? `?type=${t.key}` : ""}`)}>
               {t.newLabel}
             </Button>
           ))}

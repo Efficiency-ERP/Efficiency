@@ -7,7 +7,6 @@ import { SectionTabs } from "@/components/section-tabs"
 import { ConfirmDeliveryDialog } from "@/components/confirm-delivery-dialog"
 import { StatusBadge } from "@/components/document-cards"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { SplitButton, type SplitButtonItem, type SplitButtonPrimary } from "@/components/ui/split-button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useOrganizationSelection } from "@/contexts/organization-context"
@@ -17,7 +16,7 @@ import { affaireActions, groupAffaires, type ActionItem, type Affaire, type Flag
 import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
 import { SALES_TABS } from "@/lib/section-tabs-config"
-import { cancelDocument, createReturnableBackDraft, deleteDraft, deriveDocument, loadSalesProcess } from "@/lib/supabase/documents"
+import { cancelDocument, createInvoice, createReturnableBackDraft, deleteDraft, deriveDocument, loadSalesProcess } from "@/lib/supabase/documents"
 import { cn } from "@/lib/utils"
 import type { ProcessInput } from "@/lib/documents/process"
 
@@ -36,6 +35,7 @@ const PIPELINE: { stage: Stage; label: string }[] = [
   { stage: "deliver", label: "À livrer" },
   { stage: "confirm", label: "Livraison à confirmer" },
   { stage: "invoice", label: "À facturer" },
+  { stage: "collect", label: "À encaisser" },
   { stage: "done", label: "Terminé" },
   { stage: "lost", label: "Perdus" },
 ]
@@ -44,7 +44,8 @@ const actionKey = (action: FlagAction) =>
   action.kind === "derive" ? `${action.sourceId}|${action.target.key}`
     : action.kind === "cancel" ? `${action.documentId}|cancel`
       : action.kind === "delete_draft" ? `${action.documentId}|delete`
-        : action.kind === "crates_back" ? `${action.contactId}|crates` : ""
+        : action.kind === "invoice" ? `${action.sourceIds.join(",")}|invoice`
+          : action.kind === "crates_back" ? `${action.contactId}|crates` : ""
 
 // Actions that change data and ask first (shown in red in the menu).
 const isDestructive = (action: FlagAction) => action.kind === "cancel" || action.kind === "delete_draft"
@@ -151,6 +152,11 @@ export function SalesOverview() {
         router.push(docHref({ id, kind: action.target.kind, subtype: action.target.subtype }))
         return
       }
+      if (action.kind === "invoice") {
+        const id = await createInvoice(action.sourceIds)
+        router.push(`/dashboard/invoices/${id}`)
+        return
+      }
       if (action.kind === "crates_back") {
         const id = await createReturnableBackDraft({
           organizationId: action.organizationId, contactId: action.contactId,
@@ -170,34 +176,27 @@ export function SalesOverview() {
   }, [router])
 
   const showCompany = selectedOrgId === "all" && organizations.length > 1
-  const columns = 7 + (showCompany ? 1 : 0)
+  const columns = 8 + (showCompany ? 1 : 0)
 
   return (
     <div className="space-y-4">
       <SectionTabs tabs={SALES_TABS} />
       <h1 className="text-2xl font-bold">Ventes</h1>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-8">
         {pipeline.map((p) => (
-          <Fragment key={p.stage}>
-            <button
-              type="button"
-              onClick={() => setStage(stage === p.stage ? null : p.stage)}
-              className={cn(
-                "rounded-md border p-3 text-left transition-colors hover:bg-muted",
-                stage === p.stage && "border-primary bg-muted ring-1 ring-primary",
-              )}
-            >
-              <div className="text-sm text-muted-foreground">{p.label}</div>
-              <div className="text-2xl font-bold">{p.count}</div>
-              <div className="text-sm">{money(p.amount)}</div>
-            </button>
-            {p.stage === "invoice" && (
-              <div className="cursor-not-allowed rounded-md border border-dashed p-3 text-left opacity-50">
-                <div className="text-sm text-muted-foreground">À encaisser</div>
-                <div className="text-sm">bientôt</div>
-              </div>
+          <button
+            key={p.stage}
+            type="button"
+            onClick={() => setStage(stage === p.stage ? null : p.stage)}
+            className={cn(
+              "rounded-md border p-3 text-left transition-colors hover:bg-muted",
+              stage === p.stage && "border-primary bg-muted ring-1 ring-primary",
             )}
-          </Fragment>
+          >
+            <div className="text-sm text-muted-foreground">{p.label}</div>
+            <div className="text-2xl font-bold">{p.count}</div>
+            <div className="text-sm">{money(p.amount)}</div>
+          </button>
         ))}
       </div>
       {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}
@@ -212,6 +211,7 @@ export function SalesOverview() {
                 <TableHead>Devis</TableHead>
                 <TableHead>Commande</TableHead>
                 <TableHead>Livraison</TableHead>
+                <TableHead>Facture</TableHead>
                 <TableHead>Casiers</TableHead>
                 <TableHead className="text-right">Montant</TableHead>
                 <TableHead>Prochaine étape</TableHead>
@@ -231,6 +231,7 @@ export function SalesOverview() {
                     <TableCell><DocumentsCell docs={a.quotes} /></TableCell>
                     <TableCell><DocumentsCell docs={a.orders} /></TableCell>
                     <TableCell><DeliveryCell a={a} /></TableCell>
+                    <TableCell><DocumentsCell docs={[...a.invoices, ...a.notes]} /></TableCell>
                     <TableCell><CratesCell a={a} /></TableCell>
                     <TableCell className="text-right">{a.amount === null ? "-" : money(a.amount)}</TableCell>
                     <TableCell onClick={(e) => e.stopPropagation()}>
@@ -281,9 +282,6 @@ function NextStep({ a, busyKey, onRun }: {
     <div className="flex flex-wrap items-center gap-2">
       <OwnerTag flag={flag} />
       <FlagBadge flag={flag} />
-      {!primary && flag.key === "invoice" && (
-        <span className="text-xs text-muted-foreground">Facturation à l&apos;étape suivante</span>
-      )}
       <SplitButton
         primary={primaryOf(primary?.action, busyKey, onRun, go)}
         items={menuItems(others, busyKey, onRun, go)}
