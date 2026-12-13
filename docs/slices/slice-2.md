@@ -126,4 +126,11 @@ Opening stock for both companies (`AJ`, 1st of the month) and an issued quote fr
 
 ## Changes after lock
 
-None yet.
+Made by slice 3, in its own migration `supabase/migrations/20261213120000_v1_slice3.sql` (this file is untouched):
+
+- `documents`: `external_number` (the issuer's own number; replaces the model's `supplier_number`),
+  `service_period_start`, `service_period_end`.
+- `document_financials`: `due_date`.
+- `document_links`: new types `bills`, `corrects`, `moves_stock_for`; new column `amount` (a note's total).
+- `issue_document` replaced: same behaviour, plus the credit and debit note rules (a note corrects an issued
+  invoice; credit notes never exceed the invoice plus its debit notes).

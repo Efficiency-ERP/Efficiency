@@ -4,6 +4,7 @@ import type {
   OrganizationArticle, PriceComponent, ReturnableBalance, StockBalance,
 } from "@/types/database"
 import { DOC_TYPES, type DocType } from "@/lib/documents/kinds"
+import type { BillingState } from "@/lib/documents/invoicing"
 import type { ProcessDocument, ProcessInput } from "@/lib/documents/process"
 
 // Sales documents (quotes, orders, delivery notes, returns). The database
@@ -12,7 +13,7 @@ import type { ProcessDocument, ProcessInput } from "@/lib/documents/process"
 
 export type ListedDocument = Document & {
   contact: { display_name: string; legal_name: string } | null
-  financials: { total: number | null } | null
+  financials: { total: number | null; due_date: string | null } | null
 }
 
 export type FullLine = DocumentLine & { price: DocumentLinePrice | null }
@@ -33,6 +34,7 @@ export type LinkedDocument = {
   status: string
   relation: "source" | "next"       // the document comes from this one / was made from this one
   type: string
+  external_number: string | null
 }
 
 export async function listDocuments(types: DocType[]): Promise<ListedDocument[]> {
@@ -40,7 +42,7 @@ export async function listDocuments(types: DocType[]): Promise<ListedDocument[]>
   const first = types[0]
   let query = supabase
     .from("documents")
-    .select("*, contact:contacts(display_name, legal_name), financials:document_financials(total)")
+    .select("*, contact:contacts(display_name, legal_name), financials:document_financials(total, due_date)")
     .eq("kind", first.kind)
   if (first.subtype) {
     query = query.in("subtype", types.map((t) => t.subtype).filter((s): s is NonNullable<typeof s> => s !== null))
@@ -79,11 +81,11 @@ export async function getDocument(id: string): Promise<FullDocument | null> {
   }
 }
 
-type LinkRow = { type: string; other: Pick<Document, "id" | "kind" | "subtype" | "number" | "status"> | null }
+type LinkRow = { type: string; other: Pick<Document, "id" | "kind" | "subtype" | "number" | "status" | "external_number"> | null }
 
 export async function getLinkedDocuments(id: string): Promise<LinkedDocument[]> {
   const supabase = createClient()
-  const cols = "id, kind, subtype, number, status"
+  const cols = "id, kind, subtype, number, status, external_number"
   const [from, to] = await Promise.all([
     supabase.from("document_links")
       .select(`type, other:documents!document_links_to_document_id_fkey(${cols})`)
@@ -106,10 +108,10 @@ export async function loadSalesProcess(): Promise<ProcessInput> {
   const [docs, links, articles] = await Promise.all([
     supabase.from("documents")
       .select(`id, kind, subtype, status, number, date, created_at, organization_id, contact_id,
-        contact:contacts(display_name, legal_name), financials:document_financials(total),
+        contact:contacts(display_name, legal_name), financials:document_financials(total, due_date),
         delivery:document_deliveries(delivered_at),
         lines:document_lines(article_id, packaging_id, quantity)`)
-      .in("kind", ["quote", "order", "stock"]),
+      .in("kind", ["quote", "order", "stock", "invoice"]),
     supabase.from("document_links").select("from_document_id, to_document_id, type"),
     supabase.from("articles").select("id, returnable, stock_account_number, category:article_categories(stock_account_number)"),
   ])
@@ -117,11 +119,12 @@ export async function loadSalesProcess(): Promise<ProcessInput> {
   if (links.error) throw links.error
   if (articles.error) throw articles.error
 
+  type Fin = { total: number | null; due_date: string | null }
   type Row = {
     id: string; kind: string; subtype: string | null; status: string; number: string | null
     date: string; created_at: string; organization_id: string; contact_id: string | null
     contact: { display_name: string; legal_name: string } | null
-    financials: { total: number | null } | { total: number | null }[] | null
+    financials: Fin | Fin[] | null
     delivery: { delivered_at: string | null } | { delivered_at: string | null }[] | null
     lines: { article_id: string | null; packaging_id: string | null; quantity: number }[]
   }
@@ -137,6 +140,7 @@ export async function loadSalesProcess(): Promise<ProcessInput> {
         contactName: d.contact?.display_name || d.contact?.legal_name || "",
         total: fin?.total === null || fin?.total === undefined ? null : Number(fin.total),
         deliveredAt: delivery?.delivered_at ?? null,
+        dueDate: fin?.due_date ?? null,
         lines: (d.lines || []).map((l) => ({ articleId: l.article_id, packagingId: l.packaging_id, quantity: Number(l.quantity) })),
       }
     })
@@ -184,6 +188,112 @@ export async function getDeliveredQuantities(orderId: string): Promise<Map<strin
     }
   }
   return delivered
+}
+
+// ---- Invoicing ---------------------------------------------------------------
+
+// What decides whether a delivery note or an order is already invoiced: the links of
+// the invoicing types and the live (not cancelled) invoices. See lib/documents/invoicing.
+export async function getBillingState(): Promise<BillingState> {
+  const supabase = createClient()
+  const [links, invoices] = await Promise.all([
+    supabase.from("document_links").select("from_document_id, to_document_id, type")
+      .in("type", ["bills", "moves_stock_for", "fulfils"]),
+    supabase.from("documents").select("id").eq("kind", "invoice").is("subtype", null).neq("status", "cancelled"),
+  ])
+  if (links.error) throw links.error
+  if (invoices.error) throw invoices.error
+  return {
+    links: (links.data || []).map((l) => ({ fromId: l.from_document_id, toId: l.to_document_id, type: l.type })),
+    liveInvoices: new Set((invoices.data || []).map((i) => i.id)),
+  }
+}
+
+export type InvoiceSource = {
+  id: string
+  kind: string
+  subtype: string | null
+  number: string | null
+  date: string
+  total: number | null
+}
+
+// The issued quotes, orders and delivery notes of one customer with one company.
+export async function listInvoiceSources(organizationId: string, contactId: string): Promise<InvoiceSource[]> {
+  const { data, error } = await createClient()
+    .from("documents")
+    .select("id, kind, subtype, number, date, financials:document_financials(total)")
+    .eq("organization_id", organizationId)
+    .eq("contact_id", contactId)
+    .eq("status", "issued")
+    .or("kind.in.(quote,order),and(kind.eq.stock,subtype.eq.delivery)")
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: false })
+  if (error) throw error
+  type Row = Omit<InvoiceSource, "total"> & { financials: { total: number | null } | { total: number | null }[] | null }
+  return ((data || []) as unknown as Row[]).map((d) => {
+    const fin = Array.isArray(d.financials) ? d.financials[0] : d.financials
+    return { id: d.id, kind: d.kind, subtype: d.subtype, number: d.number, date: d.date, total: fin?.total == null ? null : Number(fin.total) }
+  })
+}
+
+export type InvoiceBalance = {
+  invoiceTotal: number
+  debits: number                   // issued debit notes
+  credits: number                  // issued credit notes
+}
+
+// The totals of an invoice and of its issued notes (linked by "corrects").
+export async function getInvoiceBalance(invoiceId: string): Promise<InvoiceBalance> {
+  const supabase = createClient()
+  const [fin, notes] = await Promise.all([
+    supabase.from("document_financials").select("total").eq("document_id", invoiceId).maybeSingle(),
+    supabase.from("document_links")
+      .select("note:documents!document_links_from_document_id_fkey(subtype, status, financials:document_financials(total))")
+      .eq("to_document_id", invoiceId).eq("type", "corrects"),
+  ])
+  if (fin.error) throw fin.error
+  if (notes.error) throw notes.error
+  type Row = { note: { subtype: string | null; status: string; financials: { total: number | null } | { total: number | null }[] | null } | null }
+  const balance: InvoiceBalance = { invoiceTotal: Number(fin.data?.total ?? 0), debits: 0, credits: 0 }
+  for (const r of (notes.data || []) as unknown as Row[]) {
+    if (!r.note || r.note.status !== "issued") continue
+    const f = Array.isArray(r.note.financials) ? r.note.financials[0] : r.note.financials
+    const total = Number(f?.total ?? 0)
+    if (r.note.subtype === "credit_note") balance.credits += total
+    else if (r.note.subtype === "debit_note") balance.debits += total
+  }
+  return balance
+}
+
+export async function createInvoice(sourceIds: string[]): Promise<string> {
+  const { data, error } = await createClient().rpc("create_invoice", { p_sources: sourceIds })
+  if (error) throw error
+  return data
+}
+
+export async function issueInvoice(id: string, deliver: boolean): Promise<string> {
+  const { data, error } = await createClient().rpc("issue_invoice", { p_document: id, p_deliver: deliver })
+  if (error) throw error
+  return data
+}
+
+export async function issueCreditNote(id: string, restock: boolean): Promise<string> {
+  const { data, error } = await createClient().rpc("issue_credit_note", { p_document: id, p_restock: restock })
+  if (error) throw error
+  return data
+}
+
+export async function createCreditNote(invoiceId: string): Promise<string> {
+  const { data, error } = await createClient().rpc("create_credit_note", { p_invoice: invoiceId })
+  if (error) throw error
+  return data
+}
+
+export async function createDebitNote(invoiceId: string): Promise<string> {
+  const { data, error } = await createClient().rpc("create_debit_note", { p_invoice: invoiceId })
+  if (error) throw error
+  return data
 }
 
 // ---- Reference data of the editor ---------------------------------------
@@ -351,6 +461,11 @@ export type DraftInput = {
   date: string
   paymentTerms: string | null
   paymentTermsChanged: boolean
+  dueDate: string | null                 // invoices
+  dueDateChanged: boolean
+  externalNumber: string | null          // orders: the customer's own order number
+  servicePeriodStart: string | null      // invoices
+  servicePeriodEnd: string | null
   lines: DraftLineInput[]
   originalLineIds: string[]
   delivery: {
@@ -379,16 +494,24 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
   const supabase = createClient()
   const { type } = input
 
+  // Header fields that only some types have.
+  const extra: { external_number?: string | null; service_period_start?: string | null; service_period_end?: string | null } = {}
+  if (type.key === "order") extra.external_number = input.externalNumber
+  if (type.key === "invoice") {
+    extra.service_period_start = input.servicePeriodStart
+    extra.service_period_end = input.servicePeriodEnd
+  }
+
   let id = input.id
   if (id) {
     const { error } = await supabase.from("documents")
-      .update({ date: input.date, contact_id: input.contactId }).eq("id", id)
+      .update({ date: input.date, contact_id: input.contactId, ...extra }).eq("id", id)
     if (error) throw error
   } else {
     const { data, error } = await supabase.from("documents")
       .insert({
         organization_id: input.organizationId, kind: type.kind, subtype: type.subtype,
-        date: input.date, contact_id: input.contactId,
+        date: input.date, contact_id: input.contactId, ...extra,
       })
       .select("id").single()
     if (error) throw error
@@ -469,14 +592,16 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
       }
     }
 
-    if (input.paymentTermsChanged) {
+    const financials: { payment_terms?: string | null; due_date?: string | null } = {}
+    if (input.paymentTermsChanged) financials.payment_terms = input.paymentTerms
+    if (input.dueDateChanged && type.key === "invoice") financials.due_date = input.dueDate
+    if (Object.keys(financials).length > 0) {
       const { data: existing, error } = await supabase.from("document_financials")
         .select("id").eq("document_id", id).maybeSingle()
       if (error) throw error
       const res = existing
-        ? await supabase.from("document_financials").update({ payment_terms: input.paymentTerms }).eq("id", existing.id)
-        : await supabase.from("document_financials")
-          .insert({ document_id: id, currency: input.currency, payment_terms: input.paymentTerms })
+        ? await supabase.from("document_financials").update(financials).eq("id", existing.id)
+        : await supabase.from("document_financials").insert({ document_id: id, currency: input.currency, ...financials })
       if (res.error) throw res.error
     }
   }

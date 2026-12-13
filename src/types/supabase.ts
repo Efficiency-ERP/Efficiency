@@ -769,6 +769,7 @@ export type Database = {
           created_by: string | null
           currency: string
           document_id: string
+          due_date: string | null
           exchange_rate: number
           id: string
           payment_terms: string | null
@@ -786,6 +787,7 @@ export type Database = {
           created_by?: string | null
           currency?: string
           document_id: string
+          due_date?: string | null
           exchange_rate?: number
           id?: string
           payment_terms?: string | null
@@ -802,6 +804,7 @@ export type Database = {
           created_by?: string | null
           currency?: string
           document_id?: string
+          due_date?: string | null
           exchange_rate?: number
           id?: string
           payment_terms?: string | null
@@ -986,6 +989,7 @@ export type Database = {
       }
       document_links: {
         Row: {
+          amount: number | null
           created_at: string
           created_by: string | null
           from_document_id: string
@@ -996,6 +1000,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          amount?: number | null
           created_at?: string
           created_by?: string | null
           from_document_id: string
@@ -1005,6 +1010,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          amount?: number | null
           created_at?: string
           created_by?: string | null
           from_document_id?: string
@@ -1108,6 +1114,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           date: string
+          external_number: string | null
           flow: string
           id: string
           issued_at: string | null
@@ -1116,6 +1123,8 @@ export type Database = {
           number: string | null
           organization_id: string
           series_id: string | null
+          service_period_end: string | null
+          service_period_start: string | null
           status: string
           subtype: string | null
           updated_at: string
@@ -1126,6 +1135,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           date?: string
+          external_number?: string | null
           flow?: string
           id?: string
           issued_at?: string | null
@@ -1134,6 +1144,8 @@ export type Database = {
           number?: string | null
           organization_id: string
           series_id?: string | null
+          service_period_end?: string | null
+          service_period_start?: string | null
           status?: string
           subtype?: string | null
           updated_at?: string
@@ -1143,6 +1155,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           date?: string
+          external_number?: string | null
           flow?: string
           id?: string
           issued_at?: string | null
@@ -1151,6 +1164,8 @@ export type Database = {
           number?: string | null
           organization_id?: string
           series_id?: string | null
+          service_period_end?: string | null
+          service_period_start?: string | null
           status?: string
           subtype?: string | null
           updated_at?: string
@@ -2335,6 +2350,9 @@ export type Database = {
     }
     Functions: {
       cancel_document: { Args: { p_document: string }; Returns: undefined }
+      create_credit_note: { Args: { p_invoice: string }; Returns: string }
+      create_debit_note: { Args: { p_invoice: string }; Returns: string }
+      create_invoice: { Args: { p_sources: string[] }; Returns: string }
       default_unit_price: {
         Args: {
           p_article: string
@@ -2349,7 +2367,15 @@ export type Database = {
         Args: { p_from: string; p_kind: string; p_subtype?: string }
         Returns: string
       }
+      issue_credit_note: {
+        Args: { p_document: string; p_restock?: boolean }
+        Returns: string
+      }
       issue_document: { Args: { p_document: string }; Returns: string }
+      issue_invoice: {
+        Args: { p_deliver?: boolean; p_document: string }
+        Returns: string
+      }
     }
     Enums: {
       [_ in never]: never

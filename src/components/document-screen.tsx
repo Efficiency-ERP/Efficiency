@@ -1,6 +1,6 @@
 "use client"
 
-// One screen for the four sales documents. A draft is edited here; an issued or
+// One screen for the sales documents (quote, order, delivery, return, invoice, notes). A draft is edited here; an issued or
 // cancelled document is shown read-only, with the actions that continue it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ConfirmDeliveryDialog } from "@/components/confirm-delivery-dialog"
 import { DocumentPreviewButton } from "@/components/document-print"
 import { DocumentLinesTable, type LineQuantities, type LineWarning } from "@/components/document-lines-table"
+import { CreditCeilingBox, InvoiceBalanceBox } from "@/components/invoice-cards"
 import {
   LinkedDocuments, StatusBadge, TotalsBox, TransportCard, emptyTransport, transportPatch,
   type DriverOption, type TransportState,
@@ -22,6 +23,7 @@ import { useContactsStore } from "@/contexts/contacts-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
 import { DOC_TYPES, docHref, docTypeOf, documentNumber, parseNumber, type DocType } from "@/lib/documents/kinds"
+import { isDeliveryInvoiced } from "@/lib/documents/invoicing"
 import {
   baseQuantity, emptyLine, lineError, linesFromFull, syncCrates, toDraftLines, type LineState,
 } from "@/lib/documents/draft"
@@ -29,10 +31,11 @@ import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
 import { getContactTerms } from "@/lib/supabase/contacts"
 import {
-  cancelDocument, deleteDraft, deliveredKey, deriveDocument, getAllPackagings,
-  getCatalogue, getDefaultUnitPrice, getDeliveredQuantities, getDocument, getLinkedDocuments,
-  getStockBalances, getStockedArticleIds, issueDocument, saveDelivery, saveDraft,
-  type FullDocument, type LinkedDocument,
+  cancelDocument, createCreditNote, createDebitNote, createInvoice, deleteDraft, deliveredKey, deriveDocument,
+  getAllPackagings, getBillingState, getCatalogue, getDefaultUnitPrice, getDeliveredQuantities, getDocument,
+  getInvoiceBalance, getLinkedDocuments, getStockBalances, getStockedArticleIds, issueCreditNote, issueDocument,
+  issueInvoice, saveDelivery, saveDraft,
+  type FullDocument, type InvoiceBalance, type LinkedDocument,
 } from "@/lib/supabase/documents"
 import type { ArticlePackaging, ContactTerms, OrganizationArticle, StockBalance } from "@/types/database"
 
@@ -41,6 +44,8 @@ type Loaded = {
   links: LinkedDocument[]
   packagings: ArticlePackaging[]
   delivered: Map<string, number> | null
+  balance: InvoiceBalance | null       // the invoice of an issued invoice, or the one a credit note draft corrects
+  deliveryInvoiced: boolean            // an issued delivery note that an invoice already covers
   version: number
 }
 
@@ -58,16 +63,27 @@ export function DocumentScreen({ type, id, initial }: {
     try {
       const packagings = await getAllPackagings()
       if (!id) {
-        setLoaded({ full: null, links: [], packagings, delivered: null, version: 0 })
+        setLoaded({ full: null, links: [], packagings, delivered: null, balance: null, deliveryInvoiced: false, version: 0 })
         return
       }
       const full = await getDocument(id)
       if (!full) { setNotFound(true); return }
-      const [links, delivered] = await Promise.all([
-        getLinkedDocuments(id),
-        full.doc.kind === "order" && full.doc.status === "issued" ? getDeliveredQuantities(id) : Promise.resolve(null),
+      const { doc } = full
+      const issued = doc.status === "issued"
+      const links = await getLinkedDocuments(id)
+      const corrected = links.find((l) => l.type === "corrects" && l.relation === "source")
+      const [delivered, balance, billing] = await Promise.all([
+        doc.kind === "order" && issued ? getDeliveredQuantities(id) : Promise.resolve(null),
+        doc.kind === "invoice" && doc.subtype === null && issued ? getInvoiceBalance(id)
+          : doc.subtype === "credit_note" && doc.status === "draft" && corrected ? getInvoiceBalance(corrected.id)
+            : Promise.resolve(null),
+        doc.kind === "stock" && doc.subtype === "delivery" && issued ? getBillingState() : Promise.resolve(null),
       ])
-      setLoaded((prev) => ({ full, links, packagings, delivered, version: (prev?.version ?? 0) + 1 }))
+      setLoaded((prev) => ({
+        full, links, packagings, delivered, balance,
+        deliveryInvoiced: billing ? isDeliveryInvoiced(id, billing) : false,
+        version: (prev?.version ?? 0) + 1,
+      }))
     } catch (err) {
       setLoadError(errorMessage(err, "Le chargement a échoué"))
     }
@@ -95,6 +111,13 @@ export function DocumentScreen({ type, id, initial }: {
   )
 }
 
+// "YYYY-MM-DD" plus a number of days.
+function addDays(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
 // The customer's delivery addresses, then its billing address (without duplicates).
 function customerAddresses(c: { delivery_addresses: unknown; billing_address: string | null }): string[] {
   const list = Array.isArray(c.delivery_addresses)
@@ -111,7 +134,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
   reload: () => Promise<void>
 }) {
   const router = useRouter()
-  const { full, links, packagings, delivered } = loaded
+  const { full, links, packagings, delivered, balance, deliveryInvoiced } = loaded
   const { organizations, roles } = useUser()
   const { selectedOrgId } = useOrganizationSelection()
   const { contacts } = useContactsStore()
@@ -130,6 +153,10 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const [contactId, setContactId] = useState<string>(doc?.contact_id ?? initial?.contactId ?? "")
   const [date, setDate] = useState<string>(doc?.date ?? new Date().toISOString().slice(0, 10))
   const [paymentTerms, setPaymentTerms] = useState<string>(full?.financials?.payment_terms ?? "")
+  const [dueDate, setDueDate] = useState<string>(full?.financials?.due_date ?? "")
+  const [externalNumber, setExternalNumber] = useState<string>(doc?.external_number ?? "")
+  const [periodStart, setPeriodStart] = useState<string>(doc?.service_period_start ?? "")
+  const [periodEnd, setPeriodEnd] = useState<string>(doc?.service_period_end ?? "")
   const [lines, setLines] = useState<LineState[]>(() => (full ? linesFromFull(full, packagings) : []))
   const [transport, setTransport] = useState<TransportState>(() => full?.delivery ? {
     delivery_address: full.delivery.delivery_address ?? "",
@@ -147,7 +174,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
 
   // Unsaved changes: what is on screen against what was loaded.
   const formSnapshot = () => JSON.stringify([
-    contactId, date, paymentTerms, transport,
+    contactId, date, paymentTerms, dueDate, externalNumber, periodStart, periodEnd, transport,
     lines.map(({ key: _key, ...rest }) => rest),
   ])
   const [loadedSnapshot] = useState(formSnapshot)
@@ -156,6 +183,14 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const org = organizations.find((o) => o.id === orgId)
   const contact = contacts.find((c) => c.id === contactId)
   const hasTransport = type.key === "delivery"
+  const isInvoice = type.key === "invoice"
+  const isNote = type.key === "credit_note" || type.key === "debit_note"
+  // An invoice's due date follows date + payment terms until the user types it (or it came from the server).
+  const dueTouched = useRef(!!full?.financials?.due_date)
+  const followDue = (forDate: string, days: number | null | undefined) => {
+    if (!isInvoice || dueTouched.current || days === null || days === undefined || !forDate) return
+    setDueDate(addDays(forDate, days))
+  }
 
   // The company's catalogue (shared articles and its own).
   useEffect(() => {
@@ -172,9 +207,15 @@ function DocumentForm({ type, loaded, initial, reload }: {
     if (!orgId || !contactId) return
     let cancelled = false
     getContactTerms(contactId)
-      .then((all) => { if (!cancelled) setTerms(all.find((t) => t.organization_id === orgId) ?? null) })
+      .then((all) => {
+        if (cancelled) return
+        const t = all.find((x) => x.organization_id === orgId) ?? null
+        setTerms(t)
+        if (!doc) followDue(date, t?.payment_terms_days)
+      })
       .catch(() => { if (!cancelled) setTerms(null) })
     return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId, contactId])
 
   // Stock on hand, to warn before a delivery goes below zero.
@@ -192,16 +233,18 @@ function DocumentForm({ type, loaded, initial, reload }: {
     return contacts.filter((c) => (c.active && c.roles.includes("customer") && c.tenant_id === tenant) || c.id === contactId)
   }, [contacts, org, contactId])
 
-  // Stock documents only take stocked articles (not services or expenses).
+  // Stock documents only take stocked articles (not services or expenses). Invoices and
+  // credit notes need to know them to offer "deliver" / "back in stock".
   const isStockDoc = type.key === "delivery" || type.key === "client_return" || type.key === "returnable_back"
+  const needsStocked = isStockDoc || (editable && (isInvoice || type.key === "credit_note"))
   useEffect(() => {
-    if (!isStockDoc) return
+    if (!needsStocked) return
     let cancelled = false
     getStockedArticleIds()
       .then((ids) => { if (!cancelled) setStockedIds(ids) })
       .catch((err) => { if (!cancelled) setError(errorMessage(err, "Le chargement du catalogue a échoué")) })
     return () => { cancelled = true }
-  }, [isStockDoc])
+  }, [needsStocked])
 
   const articles = useMemo(() => {
     const stocked = isStockDoc ? catalogue.filter((a) => a.id !== null && stockedIds?.has(a.id)) : catalogue
@@ -317,12 +360,18 @@ function DocumentForm({ type, loaded, initial, reload }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contacts])
 
+  const onDate = (value: string) => {
+    setDate(value)
+    followDue(value, terms?.payment_terms_days)
+  }
+
   const onContact = (value: string) => {
     setContactId(value)
     applyDeliveryAddress(value)
     getContactTerms(value)
       .then((all) => {
         const t = all.find((x) => x.organization_id === orgId)
+        followDue(date, t?.payment_terms_days)
         if (t?.payment_terms_days !== null && t?.payment_terms_days !== undefined) {
           setPaymentTerms((prev) => (prev === "" ? `Paiement à ${t.payment_terms_days} jours` : prev))
         }
@@ -405,6 +454,9 @@ function DocumentForm({ type, loaded, initial, reload }: {
       const problem = lineError(l)
       if (problem) throw new Error(problem)
     }
+    if (isInvoice && periodStart && periodEnd && periodEnd < periodStart) {
+      throw new Error("La fin de la période de prestation doit être après son début")
+    }
     const termsChanged = paymentTerms !== (full?.financials?.payment_terms ?? "")
     return saveDraft({
       id: doc?.id ?? null,
@@ -415,6 +467,11 @@ function DocumentForm({ type, loaded, initial, reload }: {
       date,
       paymentTerms: paymentTerms.trim() || null,
       paymentTermsChanged: termsChanged,
+      dueDate: dueDate || null,
+      dueDateChanged: dueDate !== (full?.financials?.due_date ?? ""),
+      externalNumber: externalNumber.trim() || null,
+      servicePeriodStart: periodStart || null,
+      servicePeriodEnd: periodEnd || null,
       lines: toDraftLines(lines, (articleId) => catalogue.find((a) => a.id === articleId)?.base_unit_id ?? null),
       originalLineIds: full?.lines.map((l) => l.id) ?? [],
       delivery: hasTransport ? transportPatch(transport) : null,
@@ -429,10 +486,16 @@ function DocumentForm({ type, loaded, initial, reload }: {
     }
   })
 
-  const onIssue = () => run(async () => {
-    if (!confirm(`Émettre ce document ? Il ne pourra plus être modifié.${type.kind === "stock" ? " Le stock sera mis à jour." : ""}`)) return
+  // option: "deliver" (invoice: also issue the delivery note) or "restock" (credit note: goods back in stock).
+  const onIssue = (option?: "deliver" | "restock") => run(async () => {
+    const text = option === "deliver" ? "Émettre la facture et le bon de livraison ? Le stock sera mis à jour."
+      : option === "restock" ? "Émettre l'avoir et remettre les articles en stock ? Le stock sera mis à jour."
+        : `Émettre ce document ? Il ne pourra plus être modifié.${type.kind === "stock" ? " Le stock sera mis à jour." : ""}`
+    if (!confirm(text)) return
     const savedId = await write()
-    await issueDocument(savedId)
+    if (isInvoice) await issueInvoice(savedId, option === "deliver")
+    else if (type.key === "credit_note") await issueCreditNote(savedId, option === "restock")
+    else await issueDocument(savedId)
     if (!doc) router.replace(`${type.route}/${savedId}`)
     else await reload()
   })
@@ -460,6 +523,17 @@ function DocumentForm({ type, loaded, initial, reload }: {
     router.push(docHref({ id: newId, kind: target.kind, subtype: target.subtype }))
   })
 
+  // Invoice from this document (order, delivery note or quote).
+  const onInvoice = () => run(async () => {
+    if (!doc) return
+    router.push(`/dashboard/invoices/${await createInvoice([doc.id])}`)
+  })
+
+  const onNote = (create: (invoiceId: string) => Promise<string>) => run(async () => {
+    if (!doc) return
+    router.push(`/dashboard/invoices/${await create(doc.id)}`)
+  })
+
   const onSaveTransport = () => run(async () => {
     if (!doc) return
     await saveDelivery(doc.id, transportPatch(transport))
@@ -476,6 +550,9 @@ function DocumentForm({ type, loaded, initial, reload }: {
       .map((c) => ({ id: c.id, display_name: c.display_name, role: c.roles.includes("carrier") ? "carrier" as const : "employee" as const }))
   }, [contacts, org, transport.driver_contact_id])
 
+  const hasStockedLine = stockedIds !== null && lines.some((l) => l.articleId !== null && stockedIds.has(l.articleId))
+  const corrected = links.find((l) => l.type === "corrects" && l.relation === "source")
+
   const title = doc
     ? `${type.singular} ${documentNumber(doc)}`
     : type.newLabel
@@ -486,26 +563,58 @@ function DocumentForm({ type, loaded, initial, reload }: {
         <div className="space-y-2">
           <h1 className="text-2xl font-bold">{title}</h1>
           {doc && <StatusBadge doc={doc} />}
+          {isNote && corrected && (
+            <p className="text-sm">
+              Corrige la facture{" "}
+              <Link className="underline hover:no-underline" href={docHref(corrected)}>{documentNumber(corrected)}</Link>
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {editable && (
             <Button onClick={onSave} disabled={busy}>{busy ? "Enregistrement..." : "Enregistrer"}</Button>
           )}
-          {editable && doc && <Button variant="outline" onClick={onIssue} disabled={busy}>Émettre</Button>}
+          {editable && doc && <Button variant="outline" onClick={() => onIssue()} disabled={busy}>Émettre</Button>}
+          {editable && doc && isInvoice && hasStockedLine && (
+            <Button variant="outline" onClick={() => onIssue("deliver")} disabled={busy}>Émettre et livrer</Button>
+          )}
+          {editable && doc && type.key === "credit_note" && (
+            <Button variant="outline" onClick={() => onIssue("restock")} disabled={busy}>Émettre avec retour en stock</Button>
+          )}
           {editable && doc && <Button variant="outline" onClick={onDelete} disabled={busy}>Supprimer le brouillon</Button>}
           {doc?.status === "issued" && type.key === "quote" && (
-            <Button onClick={() => onDerive(DOC_TYPES.order)} disabled={busy}>Créer la commande</Button>
+            <>
+              <Button onClick={() => onDerive(DOC_TYPES.order)} disabled={busy}>Créer la commande</Button>
+              <Button variant="outline" onClick={onInvoice} disabled={busy}>Facturer directement</Button>
+            </>
           )}
           {doc?.status === "issued" && type.key === "order" && (
             <Button onClick={() => onDerive(DOC_TYPES.delivery)} disabled={busy || nothingToDeliver}>Créer un bon de livraison</Button>
+          )}
+          {doc?.status === "issued" && type.key === "order" && (
+            <Button variant="outline" onClick={onInvoice} disabled={busy}>Créer la facture</Button>
           )}
           {doc?.status === "issued" && type.key === "delivery" && (
             <>
               <Button onClick={() => onDerive(DOC_TYPES.client_return)} disabled={busy}>Créer un retour</Button>
               <Button variant="outline" onClick={() => onDerive(DOC_TYPES.returnable_back)} disabled={busy}>Retour de casiers</Button>
+              <Button
+                variant="outline"
+                onClick={onInvoice}
+                disabled={busy || deliveryInvoiced}
+                title={deliveryInvoiced ? "Déjà facturé" : undefined}
+              >
+                Créer la facture
+              </Button>
             </>
           )}
-          {doc?.status === "issued" && (
+          {doc?.status === "issued" && isInvoice && (
+            <>
+              <Button onClick={() => onNote(createCreditNote)} disabled={busy}>Créer un avoir</Button>
+              <Button variant="outline" onClick={() => onNote(createDebitNote)} disabled={busy}>Créer une note de débit</Button>
+            </>
+          )}
+          {doc?.status === "issued" && type.kind !== "invoice" && (
             <Button variant="outline" onClick={() => onCancel()} disabled={busy}>Annuler</Button>
           )}
           {doc && <DocumentPreviewButton id={doc.id} dirty={dirty} />}
@@ -567,7 +676,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
           </div>
           <div className="space-y-2">
             <Label>Date</Label>
-            {editable ? <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /> : <div className="text-sm">{date}</div>}
+            {editable ? <Input type="date" value={date} onChange={(e) => onDate(e.target.value)} /> : <div className="text-sm">{date}</div>}
           </div>
           {type.calculated && (
             <div className="space-y-2">
@@ -575,6 +684,37 @@ function DocumentForm({ type, loaded, initial, reload }: {
               {editable
                 ? <Input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} />
                 : <div className="text-sm">{paymentTerms || "-"}</div>}
+            </div>
+          )}
+          {isInvoice && (
+            <div className="space-y-2">
+              <Label>Échéance</Label>
+              {editable
+                ? <Input type="date" value={dueDate} onChange={(e) => { dueTouched.current = true; setDueDate(e.target.value) }} />
+                : <div className="text-sm">{dueDate || "-"}</div>}
+            </div>
+          )}
+          {isInvoice && (editable || periodStart || periodEnd) && (
+            <div className="space-y-2">
+              <Label>Période de prestation</Label>
+              {editable ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">du</span>
+                  <Input type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} />
+                  <span className="text-sm text-muted-foreground">au</span>
+                  <Input type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
+                </div>
+              ) : (
+                <div className="text-sm">du {periodStart || "-"} au {periodEnd || "-"}</div>
+              )}
+            </div>
+          )}
+          {type.key === "order" && (editable || externalNumber) && (
+            <div className="space-y-2">
+              <Label>N° de commande du client</Label>
+              {editable
+                ? <Input value={externalNumber} onChange={(e) => setExternalNumber(e.target.value)} />
+                : <div className="text-sm">{externalNumber}</div>}
             </div>
           )}
         </CardContent>
@@ -650,6 +790,8 @@ function DocumentForm({ type, loaded, initial, reload }: {
       </Card>
 
       {type.calculated && <TotalsBox financials={full?.financials ?? null} components={full?.components ?? []} taxes={taxes} />}
+      {isInvoice && doc?.status === "issued" && balance && <InvoiceBalanceBox balance={balance} />}
+      {type.key === "credit_note" && editable && balance && <CreditCeilingBox balance={balance} />}
 
       <LinkedDocuments links={links} />
     </div>
