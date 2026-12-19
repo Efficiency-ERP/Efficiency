@@ -1,150 +1,75 @@
-# Efficiency — PME Management App
+# Efficiency
 
-A Next.js application for managing Tunisian PMEs (Petites et Moyennes Entreprises): contacts, articles, invoices, deliveries, orders, issues, and logs. Connected to Supabase for auth and database.
+ERP for Tunisian SMEs: contacts, articles, sales documents, stock, invoicing; purchases and treasury next. French interface.
 
-## Tech Stack
+Next.js 16 (App Router), React 19, Supabase (Postgres + RLS + Auth), shadcn/ui, Tailwind CSS v4.
 
-- **Framework:** Next.js 16 (App Router)
-- **Database:** Supabase (PostgreSQL + RLS)
-- **Auth:** Supabase Auth (email/password)
-- **UI:** Radix UI + shadcn/ui + Tailwind CSS v4
-- **Charts:** Recharts
-- **Tables:** TanStack Table
+## Documentation
 
-## Getting Started
+- **V1 model** (schema, calculation engine, user journeys, "As built" notes): https://claude.ai/artifact/DuNag41LNh9poDDnzjizXb
+- **Slices**: `docs/slices/slice-N.md`: scope, decisions and checks for each slice.
+- **Frontend handover**: `docs/frontend.md`: screen → file map, what screen work may touch, UI conventions.
+- **Working rules**: `CLAUDE.md`.
 
-### 1. Supabase Setup
+## Environments
 
-1. Create a project at [supabase.com](https://supabase.com)
-2. Go to **Project Settings → API** and copy the **URL** and **anon key**
-3. Copy `.env.local.example` to `.env.local` and fill in:
-   ```
-   NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-   NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-   NEXT_PUBLIC_TESTING_MODE=true
-   ```
+| | Branch | Supabase |
+|---|---|---|
+| Production | `main` | `yxvtlhgopujigpszqdbt`: empty until go-live |
+| Dev | `dev`: every approved slice | `wsircykydwezvccabjps` (preview) |
+| Preview | any other branch / pull request | `wsircykydwezvccabjps` (preview) |
 
-### 2. Database Setup
+Hosted on Vercel (team "Efficiency", project `efficiency`). Every pull request gets a preview URL.
 
-Open **Supabase SQL Editor** and run the scripts in order:
+## Database
 
-| Order | File | Purpose |
-|-------|------|---------|
-| 1 | `01-schema.sql` | Creates all tables, enums, indexes, functions |
-| 2 | `02-rls.sql` | Row Level Security policies |
-| 3 | `03-seed.sql` | Demo data (orgs, contacts, articles) |
-| 4 | `04-feedback-system.sql` | Feedback + attachments + notes, storage bucket (optional) |
-| 5 | `05-assign-users.sql` | Manual: links real auth users to organizations, run whenever needed |
+- `supabase/migrations/`: one migration file per slice, applied in order. A slice's file is edited in place while the slice is under test. Once the slice is approved, the file is locked.
+- `supabase/migrations/locked.sha256`: hashes of the locked files. `npm run build` runs `scripts/check-locked-migrations.mjs` first and fails if a locked file has changed. A change to a locked slice goes in a new migration file.
+- `supabase/seed/preview_demo.sql`: demo data for the preview database.
+- `supabase/legacy/`: the pre-V1 scripts. History only; never applied.
 
-All scripts are **idempotent** — safe to re-run without breaking anything.
+Migrations are applied to preview first, and to production only at go-live.
 
-### 3. Run the App
+## Run locally
 
 ```bash
-cd efficiency
 npm install
+```
+
+Create `.env.local` (values from Vercel, Preview environment):
+
+```
+NEXT_PUBLIC_SUPABASE_URL=https://wsircykydwezvccabjps.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<preview anon key>
+```
+
+```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Demo logins on preview: `admin@efficiency.demo` and `membre@efficiency.demo`, password `Demo-2026!`.
 
-### Default Login
+## Scripts
 
-| Email | Password | Access |
-|-------|----------|--------|
-| `adam@gmail.com` | `adam123` | Org A |
-| `admin@gmail.com` | `admin123` | All orgs |
+| Command | What it does |
+|---|---|
+| `npm run dev` | Development server |
+| `npm run build` | Locked-migration check, then production build |
+| `npm run lint` | ESLint |
+| `npm run check:migrations` | Locked-migration check only |
 
-## Project Structure
+## Layout
 
 ```
-efficiency/
-├── public/                  # Static assets (logos, icons)
-├── src/
-│   ├── app/
-│   │   ├── layout.tsx       # Root layout (providers, font, metadata)
-│   │   ├── providers.tsx    # Theme, navigation, auth + feedback widget
-│   │   ├── page.tsx         # Root redirect (auth → /dashboard, else → /login)
-│   │   ├── login/           # Login page
-│   │   ├── auth/            # OAuth callback handler
-│   │   └── dashboard/
-│   │       ├── layout.tsx   # Auth guard + DashboardShell
-│   │       ├── page.tsx     # KPI dashboard with charts
-│   │       ├── articles/    # Article CRUD
-│   │       ├── contacts/    # Contact CRUD
-│   │       ├── invoices/    # Invoice CRUD + line items
-│   │       ├── deliveries/  # Delivery notes (BL)
-│   │       ├── orders/      # Purchase/sales orders (BC)
-│   │       ├── issues/      # Warehouse issues (BS)
-│   │       ├── logs/        # Activity logs
-│   │       ├── pme/         # Organization management
-│   │       ├── profile/     # User profile
-│   │       ├── settings/    # User settings
-│   │       └── feedback/    # My feedback history
-│   ├── components/
-│   │   ├── ui/              # shadcn/ui primitives (button, card, select, etc.)
-│   │   ├── dashboard-shell.tsx  # Dashboard layout with sidebar
-│   │   ├── feedback-widget.tsx  # Floating feedback form (testing mode)
-│   │   ├── app-sidebar.tsx      # Sidebar navigation
-│   │   ├── data-table.tsx       # Reusable TanStack Table wrapper
-│   │   └── ...
-│   ├── contexts/            # React contexts (auth, contacts, articles, logs)
-│   ├── hooks/               # Custom hooks
-│   ├── lib/
-│   │   ├── supabase/        # Client, server, middleware, API modules
-│   │   │   ├── client.ts    # Browser client (singleton)
-│   │   │   ├── server.ts    # Server client (cookies)
-│   │   │   ├── middleware.ts # Auth middleware (session refresh + redirect)
-│   │   │   ├── articles.ts  # Articles API
-│   │   │   ├── contacts.ts  # Contacts API
-│   │   │   ├── invoices.ts  # Invoices, deliveries, orders, issues API
-│   │   │   ├── logs.ts      # Logs API
-│   │   │   └── feedback.ts  # Feedback API
-│   │   └── utils.ts         # cn(), formatTND(), castJson()
-│   ├── types/               # TypeScript types (database schema)
-│   └── middleware.ts        # Next.js middleware entry point
-├── admin/                   # Standalone feedback admin dashboard (Vite + React)
-│   ├── src/
-│   │   ├── App.tsx          # Admin UI to view/manage feedbacks
-│   │   └── lib/supabase.ts  # Supabase client + fetch functions
-│   └── package.json
-└── supabase/                # SQL scripts (run in order)
-    ├── 01-schema.sql
-    ├── 02-rls.sql
-    ├── 03-seed.sql
-    ├── 04-feedback-system.sql
-    └── 05-assign-users.sql
+src/
+  app/dashboard/     screens (one folder per route)
+  app/(print)/       print views
+  components/        screens' components; ui/ holds the shadcn primitives
+  lib/documents/     document rules: types, pipeline stages, invoicing, printing
+  lib/supabase/      data functions (browser and server clients)
+  lib/v1-scope.ts    screens hidden until their slice
+  types/supabase.ts  generated database types
+supabase/            migrations, seed, legacy scripts
+docs/                slices and frontend handover
+admin/               standalone feedback viewer (legacy)
 ```
-
-## Features
-
-- **Auth:** Email/password login with Supabase Auth, middleware-based route protection
-- **Multi-org:** Organization switcher in header, RLS-based data isolation
-- **Contacts:** Customer/supplier management with search and filters
-- **Articles:** Product/service catalog with stock tracking and consignment
-- **Invoices:** Full invoice creation with line items, VAT, discount, and consignment
-- **Documents:** Delivery notes (BL), purchase orders (BC), warehouse issues (BS)
-- **Dashboard:** KPIs — revenue MTD, receivables, cash collected, VAT, pipeline charts
-- **Activity Logs:** Audit trail for all document changes
-- **Testing Mode:** Floating feedback widget on every page (toggle via env var)
-- **Feedback Admin:** Standalone local app to view/manage feedbacks with attachments
-
-## Testing Mode
-
-When `NEXT_PUBLIC_TESTING_MODE=true` in `.env.local`, a floating feedback button appears on **every page** (login, dashboard, etc.). Users can submit:
-
-- Bug reports
-- Feature requests
-- Improvement suggestions
-
-With optional image/video attachments uploaded to Supabase Storage.
-
-To view feedbacks, run the admin app:
-
-```bash
-cd admin
-npm install
-npm run dev
-```
-
-Opens on [http://localhost:3001](http://localhost:3001).
