@@ -63,6 +63,8 @@ Slice 2 is locked: what this migration changes in slice 2's tables is listed in 
 ## Fixes during test
 
 - `cancel_document` rule added (13 Dec); applied to preview with the same text as the file.
+- Factures moved from its own menu entry into the Ventes tabs (23 Dec); supplier invoices will be an Achats tab.
+  Screens only, no database change.
 
 ## Open
 
