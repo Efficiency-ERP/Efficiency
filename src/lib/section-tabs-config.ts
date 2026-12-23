@@ -5,6 +5,7 @@ export const SALES_TABS: SectionTab[] = [
   { label: "Devis", href: "/dashboard/quotes" },
   { label: "Commandes", href: "/dashboard/sales-orders" },
   { label: "Bons de livraison", href: "/dashboard/deliveries" },
+  { label: "Factures", href: "/dashboard/invoices" },
   { label: "Retours", href: "/dashboard/returns" },
   { label: "Consignations", href: "/dashboard/consignments" },
 ]

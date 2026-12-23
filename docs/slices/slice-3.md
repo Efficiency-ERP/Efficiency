@@ -13,7 +13,7 @@ Slice 2 is locked: what this migration changes in slice 2's tables is listed in 
 - **Database actions:** `create_invoice(sources[])`, `issue_invoice(doc, deliver)`, `create_credit_note(invoice)`,
   `issue_credit_note(doc, restock)`, `create_debit_note(invoice)`; `issue_document` gains the note rules.
 - **Database actions (replaced):** `cancel_document` refuses what an invoice covers.
-- **Screens:** Factures (list of invoices, credit and debit notes; "Nouvelle facture" picker from orders, delivery notes
+- **Screens:** Factures, a tab of Ventes (list of invoices, credit and debit notes; "Nouvelle facture" picker from orders, delivery notes
   or quotes, or a blank invoice); invoice page (due date, service period, "Émettre" / "Émettre et livrer", "Créer un
   avoir", "Créer une note de débit", amount still due); credit note ("Émettre avec retour en stock", ceiling shown);
   "Créer la facture" on orders and delivery notes, "Facturer directement" on quotes; customer's order number on the

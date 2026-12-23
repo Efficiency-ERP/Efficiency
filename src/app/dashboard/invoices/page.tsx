@@ -8,7 +8,6 @@ export default function ListPage() {
       title="Factures"
       types={[DOC_TYPES.invoice, DOC_TYPES.credit_note, DOC_TYPES.debit_note]}
       creatable={[DOC_TYPES.invoice]}
-      tabs={null}
     />
   )
 }

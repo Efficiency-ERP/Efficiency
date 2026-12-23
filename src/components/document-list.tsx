@@ -5,7 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable } from "@/components/data-table"
-import { SectionTabs, type SectionTab } from "@/components/section-tabs"
+import { SectionTabs } from "@/components/section-tabs"
 import { StatusBadge } from "@/components/document-cards"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -20,11 +20,7 @@ import { listDocuments, type ListedDocument } from "@/lib/supabase/documents"
 // A list of one sales document type (or of the two kinds of returns).
 // `types` lists the document types shown; each gets a "new" button
 // (or only those of `creatable`, e.g. invoices: notes start from an invoice).
-// `tabs` is the section strip on top: the Ventes tabs by default, none for
-// Factures, which is its own menu entry.
-export function DocumentList({ title, types, creatable = types, tabs = SALES_TABS }: {
-  title: string; types: DocType[]; creatable?: DocType[]; tabs?: SectionTab[] | null
-}) {
+export function DocumentList({ title, types, creatable = types }: { title: string; types: DocType[]; creatable?: DocType[] }) {
   const router = useRouter()
   const { organizations } = useUser()
   const { selectedOrgId } = useOrganizationSelection()
@@ -89,7 +85,7 @@ export function DocumentList({ title, types, creatable = types, tabs = SALES_TAB
 
   return (
     <div className="space-y-4">
-      {tabs && <SectionTabs tabs={tabs} />}
+      <SectionTabs tabs={SALES_TABS} />
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">{title}</h1>
         <div className="flex gap-2">
