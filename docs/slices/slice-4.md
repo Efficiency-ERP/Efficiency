@@ -1,6 +1,7 @@
 # Slice 4 — purchases: supplier orders, receipts, supplier invoices, returns
 
-**Status: DESIGN, waiting for approval.** No migration written, nothing applied.
+**Status: MIGRATION DRAFTED, not applied.** Design approved 28 Dec 2026.
+Database: one migration, `supabase/migrations/20261228120000_v1_slice4.sql`, tested on a local Postgres only.
 Source: V1 model, Review tab "Purchases journey", Schema tab "Documents", worked example 4.
 
 ## Scope
@@ -25,14 +26,20 @@ A service invoice (repair, fee) follows the same path and moves no stock.
 
 - `document_series`: add `flow`. Today a supplier order would take the next number of the customers' BC series, and a
   supplier invoice the next FA number, leaving gaps in our own invoice numbers.
-  New prefixes: BCF (order), FF (invoice), AF (credit note), NDF (debit note). BE (receipt) and RF (return) exist.
+  New prefixes: BCF (order), FF (invoice), AF (credit note), NDF (debit note), RCF (containers sent back). BE (receipt) and RF (return) exist.
 - `supplier_article_refs`: supplier, article, supplier's code, supplier's wording. The matching columns
   (normalized label, ambiguous, times confirmed) come with AI reading; the expense account with accounting.
 - `price_components.vat_deductible` (default true; false for a VAT-exempt company).
 - `document_financials.printed_total`: the total printed on the supplier's invoice, compared with ours.
-- Replaced functions: issue, cancel, derive, create invoice, line defaults, line direction, stock posting.
+- `taxes`: FODEC and stamp duty rows also apply to purchases.
+- A goods receipt is calculated like an order (discounts, taxes, totals), because its net cost values the stock.
+- New actions: `receive_invoice` (what is still to receive, or the quantities given),
+  `issue_and_receive_invoice`, `default_purchase_price` (last price from that supplier).
+- Replaced functions, sales behaviour unchanged. Slice 2: `document_lines_prepare`, `line_price_defaults`,
+  `recalc_document`, `post_stock_document`, `derive_document`. Slice 3: `copy_line`, `returned_quantity`,
+  `create_invoice`, `issue_document`, `cancel_document`, `stock_document_for`, `issue_credit_note`.
 
-## Proposed decisions
+## Decisions (approved 28 Dec 2026)
 
 1. **Our number and theirs.** Every purchase document has our internal number; the supplier's own number goes in
    `external_number`.
@@ -51,9 +58,25 @@ A service invoice (repair, fee) follows the same path and moves no stock.
 8. **What a live invoice covers cannot be cancelled**, as in sales.
 9. **Stamp duty** is offered as a line on a supplier invoice, not added automatically: it is part of the cost.
 10. **Supplier's crates** come in at zero value and are counted per supplier; sending them back is a stock exit.
-    They are separate articles from our own crates, whose average cost would otherwise fall.
+    They are separate articles from our own crates, whose average cost would otherwise fall. Crates we buy for
+    ourselves are entered with a stock adjustment.
 11. **A receipt cannot be dated before the article's last movement** (existing rule). When it is, the screen offers
     today's date.
+
+12. **A supplier's credit or debit note may stand alone** (a year-end rebate), without an invoice.
+13. **Goods received or returned with an invoice or note move the day it is recorded**, not on the date the supplier
+    printed.
+14. **Cancelling an invoice leaves the goods in stock**: its receipt goes back to "Facture attendue".
+
+## Checked (local Postgres)
+
+- Sales unchanged: the demo data gives the same documents, totals and stock with and without this migration.
+- Order with a 10 % discount, received in two parts, one bag returned, both receipts invoiced (45 kg, 1 215,000).
+- Average cost 28,000 → 27,455 after 30 kg at 27,000; exempt company: FODEC and VAT in the cost.
+- Duplicate supplier number refused whatever its case; free again once the invoice is cancelled.
+- Direct invoice with 30 of 40 received, then the other 10; supplier crates counted, then sent back.
+- Credit note with goods back; stand-alone credit note; receipt with no price; customer invoice numbers untouched.
+- Run as a logged-in user with row security on; another user sees nothing; anonymous calls refused.
 
 ## Not in this slice
 
