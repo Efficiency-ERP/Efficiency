@@ -4,14 +4,16 @@
 import { DOC_TYPES, docHref, docTypeOf, documentNumber, type DocType } from "@/lib/documents/kinds"
 import { isBilled, isDeliveryInvoiced, type BillingState } from "@/lib/documents/invoicing"
 
-export type ProcessLine = { articleId: string | null; packagingId: string | null; quantity: number }
+export type ProcessLine = { articleId: string | null; packagingId: string | null; quantity: number; baseQuantity: number }
 
 export type ProcessDocument = {
   id: string
   kind: string
   subtype: string | null
+  flow: string
   status: string
   number: string | null
+  externalNumber: string | null              // the other side's own number
   date: string
   createdAt: string
   organizationId: string
@@ -20,6 +22,7 @@ export type ProcessDocument = {
   total: number | null
   deliveredAt: string | null                 // delivery notes: when the goods reached the customer
   dueDate: string | null                     // invoices: payment due date
+  closed: boolean                            // issued orders: the rest is no longer awaited
   lines: ProcessLine[]
 }
 
@@ -28,8 +31,10 @@ export type ProcessLink = { fromId: string; toId: string; type: string }
 
 export type FlagKey =
   | "draft" | "awaiting_client" | "deliver" | "confirm_delivery" | "crates" | "invoice" | "collect" | "done" | "cancelled" | "lost"
+  | "receive" | "pay"                        // purchases (see purchase-process.ts)
 
-// Who has to move: "us" (our move) or "client" (we are waiting on the customer).
+// Who has to move: "us" (our move) or "client" (we are waiting on the other side: the
+// customer, or the supplier on a purchase).
 export type Owner = "us" | "client"
 
 // Where an affaire stands in the sales pipeline (see stageOf).
@@ -40,6 +45,8 @@ export type FlagAction =
   | { kind: "derive"; label: string; sourceId: string; target: DocType }
   | { kind: "cancel"; label: string; documentId: string; confirm: string }
   | { kind: "delete_draft"; label: string; documentId: string; confirm: string }
+  // close an order (stop waiting for the rest) or reopen it; only closing asks first
+  | { kind: "close_order"; label: string; documentId: string; closed: boolean; confirm?: string }
   | { kind: "confirm_delivery"; label: string; documentId: string; number: string }   // opens the delivery dialog
   | {                                                // a customer-level draft of returned crates
     kind: "crates_back"; label: string; organizationId: string; contactId: string
@@ -85,12 +92,14 @@ export type Affaire = {
   amount: number | null
   linesToDeliver: number                     // order lines still to deliver
   orderLinesTotal: number
+  linesDropped: number                       // undelivered lines of closed orders, no longer awaited
+  closed: boolean                            // one of its orders is closed
   cratesDelivered: number                    // sums over the affaire's delivery notes
   cratesReturned: number
   cratesOut: number
   deliveryCrates: Record<string, DeliveryCrates>   // per delivery note id
   crateReturns: CrateReturn[]                // returns that covered its delivery notes (or are attached drafts)
-  cancelActions: FlagAction[]                // cancel an order / delivery notes (not the flags' own "Refusé")
+  cancelActions: FlagAction[]                // cancel, close or reopen (not the flags' own "Refusé")
   flags: Flag[]
   stage: Stage
   owner: Owner | null                        // owner of the first flag; null once closed
@@ -105,7 +114,7 @@ export type ProcessInput = {
 
 const lineKey = (articleId: string, packagingId: string | null) => `${articleId}|${packagingId ?? ""}`
 
-const byDate = (a: ProcessDocument, b: ProcessDocument) =>
+export const byDate = (a: ProcessDocument, b: ProcessDocument) =>
   a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)
 
 const isSubtype = (d: ProcessDocument, subtype: string) => d.kind === "stock" && d.subtype === subtype
@@ -113,7 +122,8 @@ const isSubtype = (d: ProcessDocument, subtype: string) => d.kind === "stock" &&
 // ---- crate accounts --------------------------------------------------------------
 // Crates are one account per organization and customer, not per affaire: the issued
 // returns are allocated first-in first-out to the oldest delivery notes. Computed on
-// every load, never stored.
+// every load, never stored. Purchases use it the other way round: a supplier's crates
+// that came in on receipts and that we have to send back.
 
 type CustomerCrates = {
   out: number                                // crates still at the customer, across all affaires
@@ -123,25 +133,27 @@ type CustomerCrates = {
   draftBack: ProcessDocument | null          // a draft return already started
 }
 
-type CrateAccounts = {
+export type CrateAccounts = {
   deliveries: Map<string, DeliveryCrates>
   customers: Map<string, CustomerCrates>
   surplus: Map<string, number>               // issued return -> crates returned beyond what was delivered
   allocated: Map<string, number>             // issued return -> crates that covered delivery notes
 }
 
-const customerKey = (d: ProcessDocument) => `${d.organizationId}|${d.contactId}`
+export const customerKey = (d: ProcessDocument) => `${d.organizationId}|${d.contactId}`
 
-function crateAccounts(documents: ProcessDocument[], returnable: Set<string>): CrateAccounts {
+export function crateAccounts(
+  documents: ProcessDocument[], returnable: Set<string>, movedBy: "delivery" | "receipt" = "delivery",
+): CrateAccounts {
   const accounts: CrateAccounts = { deliveries: new Map(), customers: new Map(), surplus: new Map(), allocated: new Map() }
   const perCustomer = new Map<string, ProcessDocument[]>()
   for (const d of documents) {
-    if (!d.contactId || !(isSubtype(d, "delivery") || isSubtype(d, "returnable_back"))) continue
+    if (!d.contactId || !(isSubtype(d, movedBy) || isSubtype(d, "returnable_back"))) continue
     const k = customerKey(d)
     perCustomer.set(k, [...(perCustomer.get(k) ?? []), d])
   }
   for (const [key, docs] of perCustomer) {
-    const deliveries = docs.filter((d) => isSubtype(d, "delivery") && d.status === "issued").sort(byDate)
+    const deliveries = docs.filter((d) => isSubtype(d, movedBy) && d.status === "issued").sort(byDate)
     const returns = docs.filter((d) => isSubtype(d, "returnable_back") && d.status === "issued").sort(byDate)
     for (const d of deliveries) {
       accounts.deliveries.set(d.id, { delivered: returnableQuantity(d, returnable), returned: 0, returns: [] })
@@ -182,29 +194,34 @@ function crateAccounts(documents: ProcessDocument[], returnable: Set<string>): C
 
 // ---- grouping ----------------------------------------------------------------
 
-// today: "YYYY-MM-DD", passed in so this stays pure.
-export function groupAffaires(input: ProcessInput, today: string): Affaire[] {
-  const { documents, links, returnableArticleIds, stockedArticleIds } = input
-  const byId = new Map(documents.map((d) => [d.id, d]))
+// Documents joined by links, directly or not, under one key.
+export function groupByLinks(documents: ProcessDocument[], links: ProcessLink[]): Map<string, ProcessDocument[]> {
   const parent = new Map<string, string>()
+  for (const l of links) for (const id of [l.fromId, l.toId]) parent.set(id, id)
+  for (const d of documents) parent.set(d.id, d.id)
   const find = (x: string): string => {
     let root = x
     while (parent.get(root) !== root) root = parent.get(root) as string
     parent.set(x, root)
     return root
   }
-  for (const d of documents) parent.set(d.id, d.id)
-  // Returns of crates belong to the customer's account, not to one affaire: their links do not group.
-  const usable = links.filter((l) => byId.has(l.fromId) && byId.has(l.toId) && !isSubtype(byId.get(l.fromId)!, "returnable_back"))
-  for (const l of usable) parent.set(find(l.fromId), find(l.toId))
-
-  const crates = crateAccounts(documents, returnableArticleIds)
+  for (const l of links) parent.set(find(l.fromId), find(l.toId))
   const groups = new Map<string, ProcessDocument[]>()
   for (const d of documents) {
-    if (isSubtype(d, "returnable_back")) continue
     const root = find(d.id)
     groups.set(root, [...(groups.get(root) ?? []), d])
   }
+  return groups
+}
+
+// today: "YYYY-MM-DD", passed in so this stays pure.
+export function groupAffaires(input: ProcessInput, today: string): Affaire[] {
+  const { documents, links, returnableArticleIds, stockedArticleIds } = input
+  const byId = new Map(documents.map((d) => [d.id, d]))
+  // Returns of crates belong to the customer's account, not to one affaire: their links do not group.
+  const usable = links.filter((l) => byId.has(l.fromId) && byId.has(l.toId) && !isSubtype(byId.get(l.fromId)!, "returnable_back"))
+  const crates = crateAccounts(documents, returnableArticleIds)
+  const groups = groupByLinks(documents.filter((d) => !isSubtype(d, "returnable_back")), usable)
   const groupOfDelivery = new Map<string, string>()
   for (const [root, docs] of groups) for (const d of docs) groupOfDelivery.set(d.id, root)
 
@@ -271,8 +288,9 @@ function buildAffaire(
   // Issued invoices (with their notes) say what the affaire is worth; before them, the orders, else the quotes.
   const issuedInvoices = invoices.filter((d) => d.status === "issued")
   const liveOrders = orders.filter(live)
-  const amountDocs = issuedInvoices.length > 0 ? issuedInvoices : liveOrders.length > 0 ? liveOrders : quotes.filter(live)
-  const amounts = amountDocs.map((d) => d.total).filter((t): t is number => t !== null)
+  // A draft invoice made from nothing else counts too.
+  const amountDocs = [issuedInvoices, liveOrders, quotes.filter(live), invoices.filter(live)].find((docs) => docs.length > 0) ?? []
+  const amounts = amountDocs.map((d) => (d.kind === "order" ? orderValue(d, deliveries, links) : d.total)).filter((t): t is number => t !== null)
   let amount = amounts.length > 0 ? amounts.reduce((s, t) => s + t, 0) : null
   if (amount !== null && issuedInvoices.length > 0) {
     for (const n of notes.filter((x) => x.status === "issued")) {
@@ -295,7 +313,7 @@ function buildAffaire(
     organizationId: documents[0].organizationId,
     contactName: documents.find((d) => d.contactName)?.contactName ?? "",
     quotes, orders, deliveries, invoices, notes, links, amount,
-    linesToDeliver: 0, orderLinesTotal: 0,
+    linesToDeliver: 0, orderLinesTotal: 0, linesDropped: 0, closed: orders.some((o) => o.closed),
     cratesDelivered, cratesReturned, cratesOut: cratesDelivered - cratesReturned,
     deliveryCrates, crateReturns, cancelActions: [],
     flags: [], stage: "draft", owner: null,
@@ -313,16 +331,42 @@ function buildAffaire(
   const progress = orderProgress(draft, ctx)
   draft.linesToDeliver = progress.reduce((s, p) => s + p.remaining.length, 0)
   draft.orderLinesTotal = progress.reduce((s, p) => s + p.total, 0)
+  draft.linesDropped = progress.reduce((s, p) => s + p.dropped, 0)
   draft.flags = withClosingFlag(FLAG_RULES.flatMap((rule) => rule(draft, ctx)), draft)
-  draft.cancelActions = cancelActions(draft)
+  draft.cancelActions = cancelActions(draft, progress)
   draft.stage = stageOf(draft)
   draft.owner = draft.stage === "done" || draft.stage === "lost" ? null : draft.flags[0]?.owner ?? null
   return draft
 }
 
-// "Annuler la commande" (an issued order with no issued delivery note) and "Annuler le BL"
-// for each issued delivery note. "Refusé" lives on the quote's own flag.
-function cancelActions(a: Affaire): FlagAction[] {
+export const CLOSE_ORDER_CONFIRM =
+  "Clôturer cette commande ? Le reste ne sera plus attendu. Rien ne change dans le stock ni dans les factures. Vous pourrez la rouvrir."
+
+// What a closed order is worth before any invoice: its issued deliveries or receipts when
+// all their totals are known, else the order's own total.
+export function orderValue(order: ProcessDocument, moves: ProcessDocument[], links: ProcessLink[]): number | null {
+  if (!order.closed) return order.total
+  const totals = moves
+    .filter((m) => m.status === "issued" && links.some((l) => l.type === "fulfils" && l.fromId === m.id && l.toId === order.id))
+    .map((m) => m.total)
+  return totals.length > 0 && totals.every((t): t is number => t !== null) ? totals.reduce((s, t) => s + t, 0) : order.total
+}
+
+// "Clôturer" an order partly delivered or received, or "Rouvrir" a closed one. `remaining`:
+// some of the order is still awaited. `moves`: the affaire's deliveries or receipts.
+export function closingActions(
+  order: ProcessDocument, remaining: boolean, moves: ProcessDocument[], links: ProcessLink[],
+): FlagAction[] {
+  if (order.closed) return [{ kind: "close_order", label: "Rouvrir la commande", documentId: order.id, closed: false }]
+  const own = moves.filter((m) => links.some((l) => l.type === "fulfils" && l.fromId === m.id && l.toId === order.id))
+  if (!remaining || own.some((m) => m.status === "draft") || !own.some((m) => m.status === "issued")) return []
+  return [{ kind: "close_order", label: "Clôturer la commande", documentId: order.id, closed: true, confirm: CLOSE_ORDER_CONFIRM }]
+}
+
+// "Annuler la commande" (an issued order with no issued delivery note), closing or
+// reopening an order, and "Annuler le BL" for each issued delivery note. "Refusé" lives
+// on the quote's own flag.
+function cancelActions(a: Affaire, progress: OrderProgress[]): FlagAction[] {
   const actions: FlagAction[] = []
   for (const o of a.orders.filter((x) => x.status === "issued")) {
     const hasDelivery = a.links.some((l) => {
@@ -335,6 +379,7 @@ function cancelActions(a: Affaire): FlagAction[] {
       confirm: `Annuler la commande ${documentNumber(o)} ?`,
     })
   }
+  for (const p of progress) actions.push(...closingActions(p.order, p.remaining.length > 0, a.deliveries, a.links))
   for (const d of a.deliveries.filter((x) => x.status === "issued")) {
     actions.push({
       kind: "cancel", label: `Annuler le BL ${documentNumber(d)}`, documentId: d.id,
@@ -344,11 +389,17 @@ function cancelActions(a: Affaire): FlagAction[] {
   return actions
 }
 
+// Total of a stage; null when none of its affaires has an amount (e.g. unpriced deliveries).
+export function stageAmount(affaires: { amount: number | null }[]): number | null {
+  const known = affaires.map((a) => a.amount).filter((n): n is number => n !== null)
+  return known.length > 0 ? known.reduce((s, n) => s + n, 0) : null
+}
+
 // The row's single primary button (first action of the FIRST flag only; none if that flag
 // has no action) and the other actions of the affaire, for the split button's menu.
 export type ActionItem = { action: FlagAction; flag: Flag | null }
 
-export function affaireActions(a: Affaire): { primary: ActionItem | null; others: ActionItem[] } {
+export function affaireActions(a: Pick<Affaire, "flags" | "cancelActions">): { primary: ActionItem | null; others: ActionItem[] } {
   const all: ActionItem[] = [
     ...a.flags.flatMap((flag) => flag.actions.map((action) => ({ action, flag }))),
     ...a.cancelActions.map((action) => ({ action, flag: null })),
@@ -370,11 +421,12 @@ type Context = {
   billing: BillingState                      // which orders and delivery notes invoices already cover
 }
 
-type OrderProgress = { order: ProcessDocument; total: number; remaining: string[] }
+type OrderProgress = { order: ProcessDocument; total: number; remaining: string[]; dropped: number }
 
 // Per issued order: what is still to deliver (order quantity minus issued deliveries
 // linked by "fulfils"), per article and packaging. Only stocked articles are delivered:
-// services, expenses and free-text lines never need a delivery.
+// services, expenses and free-text lines never need a delivery. A closed order has nothing
+// remaining: its undelivered lines are "dropped".
 function orderProgress(a: Affaire, ctx: Context): OrderProgress[] {
   return a.orders.filter((o) => o.status === "issued").map((order) => {
     const delivered = new Map<string, number>()
@@ -395,7 +447,7 @@ function orderProgress(a: Affaire, ctx: Context): OrderProgress[] {
       ordered.set(k, (ordered.get(k) ?? 0) + line.quantity)
     }
     const remaining = [...ordered].filter(([k, q]) => q - (delivered.get(k) ?? 0) > 0).map(([k]) => k)
-    return { order, total: ordered.size, remaining }
+    return { order, total: ordered.size, remaining: order.closed ? [] : remaining, dropped: order.closed ? remaining.length : 0 }
   })
 }
 
@@ -431,18 +483,15 @@ const draftRule: FlagRule = (a) =>
   }))
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const daysBetween = (from: string, to: string) =>
+export const daysBetween = (from: string, to: string) =>
   Math.max(0, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS))
 
-// An issued quote with no live order: we wait for the customer.
+// An issued quote with no live order or direct invoice: we wait for the customer.
 const awaitingClientRule: FlagRule = (a, ctx) =>
   a.quotes.filter((q) => q.status === "issued").flatMap((q) => {
-    const hasOrder = a.links.some((l) => {
-      if (l.type !== "derived_from" || l.toId !== q.id) return false
-      const order = a.orders.find((o) => o.id === l.fromId)
-      return !!order && order.status !== "cancelled"
-    })
-    if (hasOrder) return []
+    const followed = a.links.some((l) => l.type === "derived_from" && l.toId === q.id
+      && [...a.orders, ...a.invoices].some((d) => d.id === l.fromId && d.status !== "cancelled"))
+    if (followed) return []
     const days = daysBetween(q.date, ctx.today)
     return [{
       key: "awaiting_client" as const,
@@ -555,10 +604,10 @@ const invoiceRule: FlagRule = (a, ctx) => {
   }]
 }
 
-const formatDate = (iso: string) => iso.split("-").reverse().join("/")
+export const formatDate = (iso: string) => iso.split("-").reverse().join("/")
 
 // What an issued invoice still asks of the customer: its total plus debit notes minus credit notes.
-function stillDue(invoice: ProcessDocument, a: Affaire): number {
+export function stillDue(invoice: ProcessDocument, a: Pick<Affaire, "links" | "notes">): number {
   let due = invoice.total ?? 0
   for (const l of a.links) {
     if (l.type !== "corrects" || l.toId !== invoice.id) continue

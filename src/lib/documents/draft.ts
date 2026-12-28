@@ -1,7 +1,7 @@
 // The editable state of a document draft, and how it maps to the rows saved by
 // saveDraft. Nothing here calls the database.
 import type { ArticlePackaging, OrganizationArticle } from "@/types/database"
-import type { DraftLineInput } from "@/lib/supabase/documents"
+import type { DraftLineInput, DraftVat } from "@/lib/supabase/documents"
 import type { FullDocument } from "@/lib/supabase/documents"
 import { parseNumber } from "@/lib/documents/kinds"
 
@@ -14,6 +14,7 @@ export type ComponentState = {
   value: string
   state: string
   computedAmount: number
+  deductible: boolean            // purchases: false = VAT not recovered, part of the cost
   origValue: string
   origState: string
 }
@@ -34,6 +35,7 @@ export type LineState = {
   crateQtyTouched: boolean
   netAmount: number | null
   components: ComponentState[]
+  vat: { taxId: string | null; deductible: boolean } | null   // purchases: the VAT chosen on screen
   snapshot: string               // what was loaded, to save only what changed
   priceSnapshot: string
 }
@@ -47,7 +49,7 @@ export function emptyLine(free = false): LineState {
   return {
     key: newKey(), id: null, priceId: null, origArticleId: null, articleId: null, free,
     description: "", packagingId: null, quantity: "1", unitPrice: "", priceTouched: false,
-    crateOf: null, crateQtyTouched: false, netAmount: null, components: [], snapshot: "", priceSnapshot: "",
+    crateOf: null, crateQtyTouched: false, netAmount: null, components: [], vat: null, snapshot: "", priceSnapshot: "",
   }
 }
 
@@ -61,7 +63,7 @@ export function linesFromFull(full: FullDocument, packagings: ArticlePackaging[]
     const list = byLine.get(c.line_id) ?? []
     list.push({
       id: c.id, type: c.type as ComponentState["type"], code: c.code, taxId: c.tax_id, method: c.method,
-      value: numText(c.value), state: c.state, computedAmount: Number(c.computed_amount),
+      value: numText(c.value), state: c.state, computedAmount: Number(c.computed_amount), deductible: c.vat_deductible,
       origValue: numText(c.value), origState: c.state,
     })
     byLine.set(c.line_id, list)
@@ -74,11 +76,13 @@ export function linesFromFull(full: FullDocument, packagings: ArticlePackaging[]
       unitPrice: l.price ? numText(l.price.unit_price) : "", priceTouched: true,
       crateOf: null, crateQtyTouched: true,
       netAmount: l.price?.net_amount === null || l.price?.net_amount === undefined ? null : Number(l.price.net_amount),
-      components: byLine.get(l.id) ?? [], snapshot: "", priceSnapshot: l.price ? numText(l.price.unit_price) : "",
+      components: byLine.get(l.id) ?? [], vat: null, snapshot: "", priceSnapshot: l.price ? numText(l.price.unit_price) : "",
     }
     line.snapshot = coreSnapshot(line, index)
     return line
   })
+  // A supplier's crates are different articles from ours: purchases never tie a container line to a line.
+  if (full.doc.flow === "purchase") return lines
   // The database does not remember which line is the container of which: match them again.
   const claimed = new Set<string>()
   for (const parent of lines) {
@@ -152,6 +156,8 @@ export function lineError(l: LineState): string | null {
 export function toDraftLines(
   lines: LineState[],
   unitOf: (articleId: string) => string | null,
+  purchase: boolean,
+  vatOf: (line: LineState) => DraftVat | null = () => null,
 ): DraftLineInput[] {
   return lines.map((l, index) => ({
     id: l.id,
@@ -164,7 +170,8 @@ export function toDraftLines(
     packagingId: l.packagingId,
     unitId: l.articleId ? unitOf(l.articleId) : null,
     quantity: parseNumber(l.quantity) ?? 0,
-    unitPrice: parseNumber(l.unitPrice) ?? 0,
+    unitPrice: purchase ? parseNumber(l.unitPrice) : parseNumber(l.unitPrice) ?? 0,
+    vat: vatOf(l),
     components: l.components.map((c) => ({
       id: c.id, type: c.type, code: c.code, method: c.method, value: parseNumber(c.value) ?? 0,
       state: c.state, changed: c.value !== c.origValue || c.state !== c.origState,

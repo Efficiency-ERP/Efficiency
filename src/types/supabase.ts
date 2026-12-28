@@ -773,6 +773,7 @@ export type Database = {
           exchange_rate: number
           id: string
           payment_terms: string | null
+          printed_total: number | null
           total: number | null
           total_base: number | null
           total_charges: number | null
@@ -791,6 +792,7 @@ export type Database = {
           exchange_rate?: number
           id?: string
           payment_terms?: string | null
+          printed_total?: number | null
           total?: number | null
           total_base?: number | null
           total_charges?: number | null
@@ -808,6 +810,7 @@ export type Database = {
           exchange_rate?: number
           id?: string
           payment_terms?: string | null
+          printed_total?: number | null
           total?: number | null
           total_base?: number | null
           total_charges?: number | null
@@ -1048,6 +1051,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           current_period: string
+          flow: string
           id: string
           kind: string
           next_number: number
@@ -1062,6 +1066,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           current_period?: string
+          flow?: string
           id?: string
           kind: string
           next_number?: number
@@ -1075,6 +1080,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           current_period?: string
+          flow?: string
           id?: string
           kind?: string
           next_number?: number
@@ -1110,6 +1116,7 @@ export type Database = {
       }
       documents: {
         Row: {
+          closed_at: string | null
           contact_id: string | null
           created_at: string
           created_by: string | null
@@ -1131,6 +1138,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          closed_at?: string | null
           contact_id?: string | null
           created_at?: string
           created_by?: string | null
@@ -1151,6 +1159,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          closed_at?: string | null
           contact_id?: string | null
           created_at?: string
           created_by?: string | null
@@ -1584,6 +1593,7 @@ export type Database = {
           type: string
           updated_at: string
           value: number
+          vat_deductible: boolean
         }
         ComputedFields: never
         Insert: {
@@ -1606,6 +1616,7 @@ export type Database = {
           type: string
           updated_at?: string
           value: number
+          vat_deductible?: boolean
         }
         Update: {
           base_amount?: number
@@ -1627,6 +1638,7 @@ export type Database = {
           type?: string
           updated_at?: string
           value?: number
+          vat_deductible?: boolean
         }
         Relationships: [
           {
@@ -2015,6 +2027,79 @@ export type Database = {
           },
         ]
       }
+      supplier_article_refs: {
+        Row: {
+          article_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          raw_label: string | null
+          supplier_code: string | null
+          supplier_id: string
+          tenant_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          article_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          raw_label?: string | null
+          supplier_code?: string | null
+          supplier_id: string
+          tenant_id: string
+          updated_at?: string
+        }
+        Update: {
+          article_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          raw_label?: string | null
+          supplier_code?: string | null
+          supplier_id?: string
+          tenant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "supplier_article_refs_article_id_fkey"
+            columns: ["article_id"]
+            isOneToOne: false
+            referencedRelation: "articles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "supplier_article_refs_article_id_fkey"
+            columns: ["article_id"]
+            isOneToOne: false
+            referencedRelation: "organization_articles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "supplier_article_refs_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "supplier_article_refs_supplier_id_fkey"
+            columns: ["supplier_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "supplier_article_refs_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       taxes: {
         Row: {
           applies_to: string
@@ -2350,9 +2435,19 @@ export type Database = {
     }
     Functions: {
       cancel_document: { Args: { p_document: string }; Returns: undefined }
+      close_order: { Args: { p_closed?: boolean; p_order: string }; Returns: undefined }
       create_credit_note: { Args: { p_invoice: string }; Returns: string }
       create_debit_note: { Args: { p_invoice: string }; Returns: string }
       create_invoice: { Args: { p_sources: string[] }; Returns: string }
+      default_purchase_price: {
+        Args: {
+          p_article: string
+          p_currency?: string
+          p_organization: string
+          p_supplier: string
+        }
+        Returns: unknown
+      }
       default_unit_price: {
         Args: {
           p_article: string
@@ -2367,6 +2462,10 @@ export type Database = {
         Args: { p_from: string; p_kind: string; p_subtype?: string }
         Returns: string
       }
+      issue_and_receive_invoice: {
+        Args: { p_invoice: string; p_received?: Json }
+        Returns: string
+      }
       issue_credit_note: {
         Args: { p_document: string; p_restock?: boolean }
         Returns: string
@@ -2374,6 +2473,10 @@ export type Database = {
       issue_document: { Args: { p_document: string }; Returns: string }
       issue_invoice: {
         Args: { p_deliver?: boolean; p_document: string }
+        Returns: string
+      }
+      receive_invoice: {
+        Args: { p_invoice: string; p_received?: Json }
         Returns: string
       }
     }

@@ -10,8 +10,8 @@ https://claude.ai/artifact/DuNag41LNh9poDDnzjizXb
 - **Review** tab: each journey (Sales, Purchases, Stock & Production, Treasury). The decisions come first, then an **"As built"** block. That block lists the screens, the buttons and where the build differs from the plan.
 - **Slices** in this repo: `docs/slices/slice-N.md` (scope, decisions, checks for each slice).
 
-Done so far: slice 1 (contacts, articles, price lists), slice 2 (sales documents and stock), slice 3 (invoices, credit and debit notes).
-Next: slice 4 (purchases), then AI reading of documents, then slice 5 (payments and treasury).
+Done so far: slice 1 (contacts, articles, price lists), slice 2 (sales documents and stock), slice 3 (invoices, credit and debit notes), slice 4 (purchases).
+Next: AI reading of documents, then slice 5 (payments and treasury).
 
 ## Screen → file map
 
@@ -19,6 +19,7 @@ Next: slice 4 (purchases), then AI reading of documents, then slice 5 (payments 
 |---|---|---|
 | Sales pipeline | `/dashboard/sales` | `components/sales-overview.tsx`, stages in `lib/documents/process.ts` |
 | Quotes, orders, delivery notes, returns | `/dashboard/quotes`, `sales-orders`, `deliveries`, `returns` | `components/document-screen.tsx` (one screen for every document type), `document-lines-table.tsx`, `document-cards.tsx`, `document-list.tsx` |
+| Purchases: overview, quotes, orders, receipts, invoices, returns, crates | `/dashboard/purchasing`, `supplier-quotes`, `orders`, `receipts`, `supplier-invoices`, `supplier-returns`, `supplier-returnables` | the same document components, plus `purchases-overview.tsx`, `purchase-fields.tsx`, `receive-dialog.tsx` |
 | Invoices, credit and debit notes (a Ventes tab) | `/dashboard/invoices` (`new` opens the picker) | `document-screen.tsx`, `invoice-picker.tsx`, `invoice-cards.tsx` |
 | Printing | `app/(print)` | `components/document-print.tsx`, `components/print/`, `lib/documents/print-config.ts` |
 | Delivery confirmation | from a delivery note | `components/confirm-delivery-dialog.tsx` |
@@ -30,7 +31,7 @@ Next: slice 4 (purchases), then AI reading of documents, then slice 5 (payments 
 
 All paths are under `src/`. Labels and French wording: `lib/labels.ts`, `lib/documents/status-labels.ts`, `lib/stock-movement-labels.ts`. Database error messages are translated in `lib/errors.ts`.
 
-Hidden screens (not yet on the V1 tables) are listed in `lib/v1-scope.ts`: purchasing, orders, issues. Leave them alone; they are rebuilt in their slice.
+Hidden screens (not yet on the V1 tables) are listed in `lib/v1-scope.ts`. Leave them alone; they are rebuilt in their slice.
 
 ## What is yours and what is not
 

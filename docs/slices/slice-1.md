@@ -147,4 +147,7 @@ consignments, printing, adding a company. One list controls this: `src/lib/v1-sc
 
 ## Changes after lock
 
-None yet. Each entry: date, migration file, what changes, why, and which slice it belongs to.
+Made by slice 4, in its own migration `supabase/migrations/20261228120000_v1_slice4.sql` (this file is untouched):
+
+- `taxes`: FODEC and the stamp duty now apply to sales and purchases (`applies_to = 'both'`), because suppliers
+  charge them too.

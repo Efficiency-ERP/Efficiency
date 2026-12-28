@@ -134,3 +134,11 @@ Made by slice 3, in its own migration `supabase/migrations/20261213120000_v1_sli
 - `document_links`: new types `bills`, `corrects`, `moves_stock_for`; new column `amount` (a note's total).
 - `issue_document` replaced: same behaviour, plus the credit and debit note rules (a note corrects an issued
   invoice; credit notes never exceed the invoice plus its debit notes).
+
+Made by slice 4, in its own migration `supabase/migrations/20261228120000_v1_slice4.sql` (this file is untouched):
+
+- `documents`: a check ties each type to its flow (deliveries and customer returns are sales; receipts and
+  supplier returns are purchases); a supplier's number is unique per supplier.
+- The document functions and triggers (`issue_document`, `derive_document`, `post_stock_document`, `recalc_document`
+  and their helpers) also handle purchases, supplier quotes included. An order can be closed (`documents.closed_at`,
+  `close_order`); a closed order is reopened before more is delivered. Sales give the same results as before.

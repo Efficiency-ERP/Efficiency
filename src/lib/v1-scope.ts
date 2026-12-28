@@ -4,8 +4,6 @@
 // The same folders are excluded from type-checking in tsconfig.json.
 // When a slice moves a screen, remove it from this list (and from tsconfig).
 export const LEGACY_ROUTES = [
-  "/dashboard/purchasing",
-  "/dashboard/orders",
   "/dashboard/issues",
   "/dashboard/organizations/add",
   "/documents",

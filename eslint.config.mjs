@@ -18,10 +18,10 @@ const eslintConfig = [
     // Screens not yet moved to the V1 tables (see src/lib/v1-scope.ts).
     // They are hidden in the app and skipped here until their slice.
     ignores: [
-      "src/app/dashboard/{purchasing,quotes,orders,deliveries,issues,consignments}/**",
+      "src/app/dashboard/issues/**",
       "src/app/dashboard/organizations/add/**",
       "src/app/(print)/**",
-      "src/lib/documents/**",
+      "src/lib/documents/{print-config,status-labels,view-model}.ts",
       "src/components/print/**",
       "src/lib/supabase/{invoices,stock,attachments}.ts",
       "src/components/{document-attachments,document-charges-editor,SalesBarChart,organization-option,tax-charges-editor}.tsx",

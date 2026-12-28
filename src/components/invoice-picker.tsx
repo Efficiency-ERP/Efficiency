@@ -1,7 +1,8 @@
 "use client"
 
-// "Nouvelle facture": pick a company and a customer, then what to invoice (orders,
-// delivery notes, or quotes for a direct invoice). The database builds the invoice.
+// "Nouvelle facture": pick a company and a contact, then what to invoice. Sales: orders,
+// delivery notes, or quotes for a direct invoice. Purchases: orders, receipts, or quotes.
+// The database builds the invoice.
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -14,13 +15,15 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useContactsStore } from "@/contexts/contacts-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
-import { documentNumber, money } from "@/lib/documents/kinds"
+import { DOC_TYPES, docHref, documentNumber, money } from "@/lib/documents/kinds"
 import { isBilled, isDeliveryInvoiced, type BillingState } from "@/lib/documents/invoicing"
 import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
 import { createInvoice, getBillingState, listInvoiceSources, type InvoiceSource } from "@/lib/supabase/documents"
 
-export function InvoicePicker() {
+export function InvoicePicker({ flow = "sale" }: { flow?: "sale" | "purchase" }) {
+  const purchase = flow === "purchase"
+  const type = purchase ? DOC_TYPES.purchase_invoice : DOC_TYPES.invoice
   const router = useRouter()
   const { organizations, roles } = useUser()
   const { selectedOrgId } = useOrganizationSelection()
@@ -40,19 +43,19 @@ export function InvoicePicker() {
   const [error, setError] = useState<string | null>(null)
 
   const tenant = organizations.find((o) => o.id === orgId)?.tenant_id
-  const customers = useMemo(
-    () => contacts.filter((c) => c.active && c.roles.includes("customer") && c.tenant_id === tenant),
-    [contacts, tenant],
+  const choices = useMemo(
+    () => contacts.filter((c) => c.active && c.roles.includes(purchase ? "supplier" : "customer") && c.tenant_id === tenant),
+    [contacts, tenant, purchase],
   )
 
   useEffect(() => {
     if (!orgId || !contactId) return
     let cancelled = false
-    Promise.all([listInvoiceSources(orgId, contactId), getBillingState()])
+    Promise.all([listInvoiceSources(orgId, contactId, flow), getBillingState()])
       .then(([s, b]) => { if (!cancelled) { setSources(s); setBilling(b) } })
       .catch((err) => { if (!cancelled) setError(errorMessage(err, "Le chargement a échoué")) })
     return () => { cancelled = true }
-  }, [orgId, contactId])
+  }, [orgId, contactId, flow])
 
   const onOrg = (value: string) => { setOrgId(value); setContactId(""); setSources(null); setSelected(new Set()) }
   const onContact = (value: string) => { setContactId(value); setSources(null); setSelected(new Set()); setError(null) }
@@ -73,14 +76,14 @@ export function InvoicePicker() {
     setError(null)
     try {
       const id = await createInvoice([...selected])
-      router.push(`/dashboard/invoices/${id}`)
+      router.push(docHref({ id, kind: type.kind, subtype: type.subtype, flow }))
     } catch (err) {
       setError(errorMessage(err, "La création de la facture a échoué"))
       setBusy(false)
     }
   }
 
-  const blankHref = `/dashboard/invoices/new?blank=1${orgId ? `&org=${orgId}` : ""}${contactId ? `&contact=${contactId}` : ""}`
+  const blankHref = `${type.route}/new?blank=1${orgId ? `&org=${orgId}` : ""}${contactId ? `&contact=${contactId}` : ""}`
 
   const section = (title: string, docs: InvoiceSource[], badge: (d: InvoiceSource) => { label: string; disabled: boolean } | null) => (
     <Card>
@@ -131,7 +134,7 @@ export function InvoicePicker() {
       </div>
 
       <Card>
-        <CardHeader><CardTitle>Client</CardTitle></CardHeader>
+        <CardHeader><CardTitle>{purchase ? "Fournisseur" : "Client"}</CardTitle></CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label>Société</Label>
@@ -143,11 +146,11 @@ export function InvoicePicker() {
             </Select>
           </div>
           <div className="space-y-2">
-            <Label>Client</Label>
+            <Label>{purchase ? "Fournisseur" : "Client"}</Label>
             <Select value={contactId || undefined} onValueChange={onContact} disabled={!orgId}>
-              <SelectTrigger><SelectValue placeholder="Choisir un client" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={purchase ? "Choisir un fournisseur" : "Choisir un client"} /></SelectTrigger>
               <SelectContent>
-                {customers.map((c) => <SelectItem key={c.id} value={c.id}>{c.display_name}</SelectItem>)}
+                {choices.map((c) => <SelectItem key={c.id} value={c.id}>{c.display_name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -162,12 +165,14 @@ export function InvoicePicker() {
         <>
           {orders.length === 0 && deliveries.length === 0 && (
             <div className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-              Aucune commande ni aucun bon de livraison émis pour ce client. Vous pouvez facturer un devis directement ou créer une facture vide.
+              {purchase
+                ? "Aucune commande envoyée ni réception pour ce fournisseur. Vous pouvez facturer un devis directement ou créer une facture vide."
+                : "Aucune commande ni aucun bon de livraison émis pour ce client. Vous pouvez facturer un devis directement ou créer une facture vide."}
             </div>
           )}
           {orders.length > 0 && section("Commandes", orders, (d) => (isBilled(d.id, billing) ? { label: "Facturée", disabled: false } : null))}
-          {deliveries.length > 0 && section("Bons de livraison", deliveries, (d) => (
-            isDeliveryInvoiced(d.id, billing) ? { label: "Déjà facturé", disabled: true } : null
+          {deliveries.length > 0 && section(purchase ? "Réceptions" : "Bons de livraison", deliveries, (d) => (
+            isDeliveryInvoiced(d.id, billing) ? { label: purchase ? "Déjà facturée" : "Déjà facturé", disabled: true } : null
           ))}
           {quotes.length > 0 && (
             <div className="space-y-2">

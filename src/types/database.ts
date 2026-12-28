@@ -30,6 +30,7 @@ export type Article = Row<"articles">
 export type ArticleTax = Row<"article_taxes">
 export type ArticlePackaging = Row<"article_packagings">
 export type ArticleBarcode = Row<"article_barcodes">
+export type SupplierArticleRef = Row<"supplier_article_refs">
 export type PriceList = Row<"price_lists">
 export type PriceListItem = Row<"price_list_items">
 export type Document = Row<"documents">

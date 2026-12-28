@@ -1,6 +1,6 @@
 # Efficiency
 
-ERP for Tunisian SMEs: contacts, articles, sales documents, stock, invoicing; purchases and treasury next. French interface.
+ERP for Tunisian SMEs: contacts, articles, sales documents, stock, invoicing, purchases; treasury next. French interface.
 
 Next.js 16 (App Router), React 19, Supabase (Postgres + RLS + Auth), shadcn/ui, Tailwind CSS v4.
 

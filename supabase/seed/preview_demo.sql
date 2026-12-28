@@ -494,4 +494,102 @@ begin
   perform public.create_invoice(array[bl]);
 end $$;
 
+-- ---- purchases (slice 4) --------------------------------------------
+--   A1 Torréfaction  order of 10 bags less 10 %, 6 received            → À recevoir
+--   A2 Moulins       flour and sugar received without an order (Wafa)  → Facture attendue
+--   A3 Laiterie      milk received at 1.300, invoiced at 1.365, stamp
+--                    duty, late; we hold 5 of their crates             → À payer, en retard
+--   A4 SEMN          water ordered today: receiving it ends the
+--                    negative water stock of S11                       → À recevoir
+--   A5 Moulins       draft invoice for a delivery fee, no number       → Brouillon
+--   A6 SEMN          their quote for soda, received 3 days ago         → Devis en attente
+insert into public.articles (id, tenant_id, code, name, category_id, base_unit_id, returnable)
+select 'd0000000-0000-4000-8000-000000000513', a.tenant_id, 'CAISSE-LAIT', 'Caisse à lait (Laiterie Centrale)',
+       a.category_id, a.base_unit_id, true
+  from public.articles a where a.id = 'd0000000-0000-4000-8000-000000000503';
+insert into public.supplier_article_refs (tenant_id, supplier_id, article_id, supplier_code, raw_label) values
+  ('d0000000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-000000000203','d0000000-0000-4000-8000-000000000504','ARA-5','Arabica torréfié, sac 5 kg'),
+  ('d0000000-0000-4000-8000-000000000001','d0000000-0000-4000-8000-000000000201','d0000000-0000-4000-8000-000000000501','EM100','Eau minérale PET 1 L');
+
+create function pg_temp.pdoc(p_org uuid, p_kind text, p_sub text, p_contact uuid, p_date date, p_ext text default null)
+returns uuid language sql as $$
+  insert into public.documents (organization_id, kind, subtype, flow, contact_id, date, external_number)
+  values (p_org, p_kind, p_sub, 'purchase', p_contact, p_date, p_ext) returning id
+$$;
+create function pg_temp.pline(p_doc uuid, p_pos int, p_article uuid, p_qty numeric, p_price numeric, p_pack uuid default null)
+returns uuid language plpgsql as $$
+declare v uuid;
+begin
+  insert into public.document_lines (document_id, position, article_id, quantity, packaging_id)
+  values (p_doc, p_pos, p_article, p_qty, p_pack) returning id into v;
+  insert into public.document_line_prices (line_id, unit_price) values (v, p_price);
+  return v;
+end $$;
+
+do $$
+declare
+  cafe   uuid := 'd0000000-0000-4000-8000-0000000000c1';
+  wafa   uuid := 'd0000000-0000-4000-8000-0000000000c2';
+  semn   uuid := 'd0000000-0000-4000-8000-000000000201';
+  moul   uuid := 'd0000000-0000-4000-8000-000000000202';
+  torr   uuid := 'd0000000-0000-4000-8000-000000000203';
+  lait   uuid := 'd0000000-0000-4000-8000-000000000204';
+  eau    uuid := 'd0000000-0000-4000-8000-000000000501';
+  grain  uuid := 'd0000000-0000-4000-8000-000000000504';
+  milk   uuid := 'd0000000-0000-4000-8000-000000000505';
+  farine uuid := 'd0000000-0000-4000-8000-000000000506';
+  sucre  uuid := 'd0000000-0000-4000-8000-000000000507';
+  caisse uuid := 'd0000000-0000-4000-8000-000000000513';
+  pack6  uuid := 'd0000000-0000-4000-8000-000000000601';
+  sac5   uuid := 'd0000000-0000-4000-8000-000000000603';
+  t date := current_date;
+  o uuid; r uuid; inv uuid; l uuid;
+begin
+  -- A1
+  o := pg_temp.pdoc(cafe, 'order', null, torr, t - 18);
+  l := pg_temp.pline(o, 1, grain, 10, 30, sac5);
+  insert into public.price_components (document_id, line_id, type, code, method, value, sequence)
+  values (o, l, 'discount', 'REMISE', 'percent', 10, 10);
+  perform public.issue_document(o);
+  r := pg_temp.next(o, 'stock', 'receipt', t - 14);
+  update public.document_lines set quantity = 6 where document_id = r;
+  update public.documents set external_number = 'BL-4471' where id = r;
+  perform public.issue_document(r);
+
+  -- A2
+  r := pg_temp.pdoc(wafa, 'stock', 'receipt', moul, t - 8, 'MS-20931');
+  perform pg_temp.pline(r, 1, farine, 200, 0.980); perform pg_temp.pline(r, 2, sucre, 50, 1.450);
+  perform public.issue_document(r);
+
+  -- A3: 100 x 1.365 = 136.500, VAT 7 % 9.555, crates 5 x 4.000, stamp 1.000
+  r := pg_temp.pdoc(cafe, 'stock', 'receipt', lait, t - 12, 'LC-BL-310');
+  perform pg_temp.pline(r, 1, milk, 100, 1.300); perform pg_temp.pline(r, 2, caisse, 5, 4);
+  perform public.issue_document(r);
+  inv := public.create_invoice(array[r]);
+  perform pg_temp.invoice_at(inv, t - 11);
+  update public.documents set external_number = 'LC-2026-881' where id = inv;
+  update public.document_line_prices set unit_price = 1.365
+   where line_id = (select id from public.document_lines where document_id = inv and article_id = milk);
+  insert into public.price_components (document_id, type, tax_id, code, method, value, sequence)
+  select inv, 'tax', id, code, method, fixed_amount, sequence from public.taxes where tenant_id is null and code = 'TN-TIMBRE';
+  update public.document_financials set printed_total = 167.055 where document_id = inv;
+  perform public.issue_invoice(inv);
+
+  -- A4
+  o := pg_temp.pdoc(cafe, 'order', null, semn, t);
+  perform pg_temp.pline(o, 1, eau, 50, 0.420, pack6);
+  perform public.issue_document(o);
+
+  -- A5
+  inv := pg_temp.pdoc(wafa, 'invoice', null, moul, t - 2);
+  insert into public.document_lines (document_id, position, description, quantity)
+  values (inv, 1, 'Frais de livraison', 1) returning id into l;
+  insert into public.document_line_prices (line_id, unit_price) values (l, 25);
+
+  -- A6: 240 x 0.850 = 204.000, VAT 19 % 38.760
+  o := pg_temp.pdoc(cafe, 'quote', null, semn, t - 3, 'OFF-118');
+  perform pg_temp.pline(o, 1, 'd0000000-0000-4000-8000-000000000502', 240, 0.850);
+  perform public.issue_document(o);
+end $$;
+
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);

@@ -15,7 +15,7 @@ import type { LinkedDocument } from "@/lib/supabase/documents"
 import { summarizeTaxes } from "@/lib/documents/tax-summary"
 import type { DocumentFinancials, PriceComponent, Tax } from "@/types/database"
 
-export function StatusBadge({ doc }: { doc: { kind: string; subtype: string | null; status: string } }) {
+export function StatusBadge({ doc }: { doc: { kind: string; subtype: string | null; flow: string; status: string } }) {
   const variant = doc.status === "draft" ? "outline" : doc.status === "cancelled" ? "destructive" : "default"
   return <Badge variant={variant}>{statusLabel(doc)}</Badge>
 }

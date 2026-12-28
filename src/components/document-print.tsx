@@ -1,7 +1,7 @@
 "use client"
 
-// Body of the printable sheet of a sales document (quote, order, delivery note, return, invoice, note).
-// Quotes, orders and invoices show prices, discounts, taxes and totals; delivery notes
+// Body of the printable sheet of a document (quote, order, delivery note or receipt, return, invoice, note).
+// Quotes, orders, invoices and receipts show prices, discounts, taxes and totals; delivery notes
 // and returns show quantities and unit prices only. Used by the print page and
 // by the preview of the document screen.
 import { useRef, useState } from "react"
@@ -15,12 +15,14 @@ import { docTypeOf, documentNumber, money } from "@/lib/documents/kinds"
 import { formatAmount } from "@/lib/labels"
 import { createClient } from "@/lib/supabase/client"
 import { getAllPackagings, getDocument, getLinkedDocuments, type FullDocument } from "@/lib/supabase/documents"
-import type { ArticlePackaging, Contact, Tax } from "@/types/database"
+import { getSupplierRefs } from "@/lib/supabase/supplier-refs"
+import type { ArticlePackaging, Contact, SupplierArticleRef, Tax } from "@/types/database"
 
 export type Sheet = {
   full: FullDocument
   company: Contact | null
-  customer: Contact | null
+  customer: Contact | null          // the other side: the supplier on a purchase document
+  supplierRefs: SupplierArticleRef[]  // supplier orders: their codes and wording
   packagings: ArticlePackaging[]
   taxes: Tax[]
   extras: SheetExtras
@@ -39,6 +41,7 @@ async function loadExtras(doc: FullDocument["doc"]): Promise<SheetExtras> {
   const extras: SheetExtras = { customerOrders: [], deliveryNumber: null, correctedNumber: null }
   const isInvoice = doc.kind === "invoice" && doc.subtype === null
   const isDelivery = doc.kind === "stock" && doc.subtype === "delivery"
+  if (doc.flow === "purchase") return extras          // "Votre commande n°" is for customers only
   if (doc.kind === "order") add(doc.external_number)
   if (isInvoice || isDelivery || doc.kind === "invoice") {
     const links = await getLinkedDocuments(doc.id)
@@ -67,7 +70,8 @@ export async function loadSheet(id: string): Promise<Sheet | null> {
   const full = await getDocument(id)
   if (!full) return null
   const supabase = createClient()
-  const [org, customer, packagings, taxes, extras] = await Promise.all([
+  const supplierOrder = full.doc.kind === "order" && full.doc.flow === "purchase"
+  const [org, customer, packagings, taxes, extras, supplierRefs] = await Promise.all([
     supabase.from("organizations").select("contact:contacts!organizations_contact_id_fkey(*)")
       .eq("id", full.doc.organization_id).maybeSingle(),
     full.doc.contact_id
@@ -76,6 +80,7 @@ export async function loadSheet(id: string): Promise<Sheet | null> {
     getAllPackagings(),
     supabase.from("taxes").select("*"),
     loadExtras(full.doc),
+    supplierOrder && full.doc.contact_id ? getSupplierRefs(full.doc.contact_id) : Promise.resolve([]),
   ])
   if (org.error) throw org.error
   if (customer.error) throw customer.error
@@ -87,6 +92,7 @@ export async function loadSheet(id: string): Promise<Sheet | null> {
     packagings,
     taxes: taxes.data || [],
     extras,
+    supplierRefs,
   }
 }
 
@@ -105,13 +111,16 @@ function Identity({ contact }: { contact: Contact | null }) {
 }
 
 export function DocumentPrint({ sheet }: { sheet: Sheet }) {
-  const { full, company, customer, packagings, taxes, extras } = sheet
+  const { full, company, customer, packagings, taxes, extras, supplierRefs } = sheet
   const { doc, financials, delivery } = full
   const type = docTypeOf(doc)
   const calculated = type.calculated
   const isInvoice = type.key === "invoice"
   const isNote = type.key === "credit_note" || type.key === "debit_note"
-  const title = type.key === "invoice" ? (extras.deliveryNumber ? "FACTURE VALANT BON DE LIVRAISON" : "FACTURE")
+  const purchase = type.flow === "purchase"
+  const title = type.key === "purchase_order" ? "BON DE COMMANDE"
+    : type.key === "receipt" ? "BON DE RÉCEPTION"
+    : type.key === "invoice" ? (extras.deliveryNumber ? "FACTURE VALANT BON DE LIVRAISON" : "FACTURE")
     : type.key === "credit_note" ? "AVOIR"
       : type.key === "debit_note" ? "NOTE DE DÉBIT"
         : type.singular
@@ -130,6 +139,7 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       : formatAmount(discounts.reduce((s, c) => s + Math.abs(Number(c.computed_amount)), 0))
     return {
       line: l,
+      ref: supplierRefs.find((r) => r.article_id === l.article_id),
       packaging: packagings.find((p) => p.id === l.packaging_id),
       discount,
       vatRate: vat ? `${Number(vat.value)} %` : "",
@@ -140,6 +150,7 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
   const watermark = doc.status === "draft" ? "BROUILLON" : doc.status === "cancelled" ? "ANNULÉ" : null
 
   const cell = "border px-1.5 py-1 break-words"
+  const withRefs = lines.some((l) => l.ref?.supplier_code)
   const widths = ["26mm", "14mm", ...(type.priced ? ["26mm"] : []), ...(calculated ? ["18mm", "26mm", "16mm"] : [])]
 
   // ---- the blocks of a sheet (rendered once to be measured, then once per page) ----
@@ -157,7 +168,7 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
         </div>
       </div>
       <div className="mt-6 rounded border p-3">
-        <div className="mb-1 text-xs uppercase text-neutral-500">Client</div>
+        <div className="mb-1 text-xs uppercase text-neutral-500">{purchase ? "Fournisseur" : "Client"}</div>
         <Identity contact={customer} />
         {delivery?.delivery_address && <div className="mt-1 text-sm">Livraison : {delivery.delivery_address}</div>}
       </div>
@@ -184,6 +195,7 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
 
   const colgroup = (
     <colgroup>
+      {withRefs && <col style={{ width: "24mm" }} />}
       <col />
       {widths.map((w, i) => <col key={i} style={{ width: w }} />)}
     </colgroup>
@@ -192,6 +204,7 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
   const thead = (
     <thead data-m="thead">
       <tr className="bg-neutral-100 text-left">
+        {withRefs && <th className={cell}>Réf. fournisseur</th>}
         <th className={cell}>Désignation</th>
         <th className={cell}>Cond.</th>
         <th className={`${cell} text-right`}>Qté</th>
@@ -203,9 +216,10 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
     </thead>
   )
 
-  const rows = lines.map(({ line, packaging, discount, vatRate }) => (
+  const rows = lines.map(({ line, ref, packaging, discount, vatRate }) => (
     <tr key={line.id} data-m="row">
-      <td className={cell}>{line.description}</td>
+      {withRefs && <td className={cell}>{ref?.supplier_code}</td>}
+      <td className={cell}>{ref?.raw_label || line.description}</td>
       <td className={cell}>{packaging ? `${packaging.name} (${Number(packaging.units_per_package)})` : ""}</td>
       <td className={`${cell} text-right`}>{Number(line.quantity)}</td>
       {type.priced && <td className={`${cell} text-right`}>{line.price ? formatAmount(line.price.unit_price) : ""}</td>}
@@ -261,7 +275,9 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       {!calculated && (
         <div className="mt-4 grid grid-cols-2 gap-8 text-sm">
           <div className="h-28 rounded border p-2">{type.key === "delivery" ? "Cachet et signature du livreur" : "Cachet et signature de la société"}</div>
-          <div className="h-28 rounded border p-2">{type.key === "delivery" ? "Cachet et signature du client (reçu par)" : "Cachet et signature du client"}</div>
+          <div className="h-28 rounded border p-2">
+            {type.key === "delivery" ? "Cachet et signature du client (reçu par)" : purchase ? "Cachet et signature du fournisseur" : "Cachet et signature du client"}
+          </div>
         </div>
       )}
     </div>
