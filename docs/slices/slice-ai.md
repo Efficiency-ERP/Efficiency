@@ -35,7 +35,7 @@ Not here: expenses and fixed assets (with the expenses slice), bank statements, 
 | 7. Validate | User | Corrects and validates. The app remembers the supplier's code and wording, so step 4 has less to do next time |
 
 "Lire un document" is on Achats and Ventes: PDF or photo, from the computer or the phone's camera; several files at once,
-one draft per usable file. Any document can also receive a file by hand, without reading.
+one draft per usable file. No company is asked first (see "Company and type"). Any document can also receive a file by hand, without reading.
 
 ## Questions, in order
 
@@ -44,7 +44,7 @@ one draft per usable file. Any document can also receive a file by hand, without
 | 1 | Is it usable? | Decision: business document, unreadable, not a business document | Unusable: no draft, the file waits in "À classer" with the reason |
 | 2 | Who issued it, us or them? | App: our tax ID as seller or buyer; else decision | Issued by us: warning, probably already in the app |
 | 3 | What is it? | Decision: the five types, ticket or expense, contract or other | Chooses the draft, or "À classer" |
-| 4 | Is it for this company? | App: tax ID; else decision (probability) | Warning, with the account's other company if it matches |
+| 4 | For which of the user's companies? | App: tax ID, then name; else decision | Company of the draft; asked if not sure |
 | 5 | Which contact? | App: tax ID; else decision among the closest, or "aucun" | "Aucun": "Créer le fournisseur" (or client), filled in |
 | 6 | What is each line? | Decision: goods, service, crate, expense | Decides whether an article is needed at all |
 | 7 | Which article? | App: code, known wording; else decision among the closest, or "aucun" | "Aucun": the choices below |
@@ -112,9 +112,10 @@ real documents show misread numbers.
 - During the pilot: count only, no limit. The quotas are set from the measured pages and cost.
 - Subscriptions, payment of plans and packs are not part of this slice.
 
-## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (applied to preview)
+## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (first version on preview; the company change is not applied yet)
 
 - `attachments`: company, document (empty while in "À classer"), path, name, type, size, SHA-256; private bucket; access follows the company.
+  The company can be empty until it is known. Files are stored in the folder of the person who adds them.
   DEVIATION: a direct link to the document instead of `target_type` / `target_id`, so the database checks it.
   `role` arrives when a second use needs it.
 - `documents.origin` (`manual`, `ai`).
@@ -125,6 +126,18 @@ real documents show misread numbers.
   supplier's document is validated.
   DEVIATION: no `ambiguous`, `times_confirmed`, `last_seen_at`. The latest confirmed choice wins and the user always checks.
 - Deleting a draft sends its file back to "À classer". Once the document is issued, its file can no longer be deleted.
+
+## Company and type
+
+- **Company found by the reading**, among those where the user may write, in this order: tax ID printed (recipient, then issuer),
+  exact name, the user's only company, a decision at 95 % or more, the company selected in the header.
+- **Still unknown:** the dialog asks "Pour quelle société ?" after the reading, before the draft. If it is closed, the file
+  waits in "À classer" with the same choice. A draft's company cannot change: delete the draft, the file comes back.
+- **Unknown company = private:** only the person who added the file sees it until the company is known.
+- **Type not clear on the paper** (under 60 %): the tab decides. Ventes = customer order; Achats = the most likely purchase
+  document. The draft says so.
+- **Choosing another company or type** matches again (`/api/ai/match`) without reading again: no credit.
+- Sorting sends the names and tax IDs of the user's companies to OpenAI (the first 50).
 
 ## As built (differences and details)
 

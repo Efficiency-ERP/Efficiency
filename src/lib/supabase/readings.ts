@@ -1,18 +1,20 @@
 // What the AI read. The rows are written by the server; the screens only read them.
 import { createClient } from "@/lib/supabase/client"
-import type { ReadingResult, ReadResponse } from "@/lib/ai/reading"
+import type { MatchRequest, OpenedFrom, ReadingResult, ReadRequest, ReadResponse } from "@/lib/ai/reading"
 import type { AiReading } from "@/types/database"
 
 const UNREACHABLE = "La lecture n'a pas abouti. Réessayez dans un instant."
 
-// Reads a file. Every failure is thrown with a sentence for the user.
-export async function readAttachment(attachmentId: string): Promise<Extract<ReadResponse, { ok: true }>> {
+type Read = Extract<ReadResponse, { ok: true }>
+
+// Every failure is thrown with a sentence for the user.
+async function post(url: string, body: ReadRequest | MatchRequest): Promise<Read> {
   let response: ReadResponse
   try {
-    const res = await fetch("/api/ai/read", {
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ attachment_id: attachmentId }),
+      body: JSON.stringify(body),
     })
     response = await res.json() as ReadResponse
   } catch {
@@ -21,6 +23,13 @@ export async function readAttachment(attachmentId: string): Promise<Extract<Read
   if (!response.ok) throw new Error(response.error || UNREACHABLE)
   return response
 }
+
+// Reads a file. openedFrom: the tab it was added from, when the paper does not tell its side.
+export const readAttachment = (attachmentId: string, openedFrom?: OpenedFrom) =>
+  post("/api/ai/read", { attachment_id: attachmentId, opened_from: openedFrom })
+
+// Matches a file already read again, for the company and type the user gave.
+export const matchAttachment = (request: MatchRequest) => post("/api/ai/match", request)
 
 export function resultOf(reading: Pick<AiReading, "result"> | null | undefined): ReadingResult | null {
   const result = reading?.result as unknown as ReadingResult | null | undefined

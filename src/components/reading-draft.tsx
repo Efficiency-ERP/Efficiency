@@ -81,6 +81,9 @@ const Banner = ({ children }: { children: React.ReactNode }) => (
   <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-800">{children}</div>
 )
 
+// The type and the company of a draft cannot be changed.
+const WRONG_DRAFT = "En cas d'erreur, supprimez le brouillon : le fichier revient dans « À classer »."
+
 export function ReadingBanners({ result, type, draftId, currency, contactId, parties, organizations, links, busy,
   onContact, onCreateContact, onLink, onUnlink }: {
   result: ReadingResult
@@ -125,6 +128,17 @@ export function ReadingBanners({ result, type, draftId, currency, contactId, par
 
   return (
     <>
+      {result.type?.by === "opened_from" && (
+        <Banner>
+          <span>
+            Type choisi d&apos;après l&apos;onglet {result.type.value === "order" ? "Ventes" : "Achats"}, le document ne le précise pas.
+            {" "}{WRONG_DRAFT}
+          </span>
+        </Banner>
+      )}
+      {(result.company?.by === "selected" || result.company?.by === "decision") && (
+        <Banner><span>Société à vérifier : le document ne la nomme pas clairement. {WRONG_DRAFT}</span></Banner>
+      )}
       {result.issued_by_us && (
         <Banner><span>Ce document semble émis par votre société : il est probablement déjà dans l&apos;application.</span></Banner>
       )}

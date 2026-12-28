@@ -1,10 +1,10 @@
 import "server-only"
 // The records a reading is matched with, read with the user's client (row
-// security applies) and always limited to the file's company or its account.
+// security applies) and always limited to one company or its account.
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { isDeliveryInvoiced } from "@/lib/documents/invoicing"
 import type { Database } from "@/types/database"
-import type { Catalogue, Companies, OpenDocument, OwnCompany } from "./decide"
+import type { Catalogue, OpenDocument, OwnCompany } from "./decide"
 
 type Client = SupabaseClient<Database>
 const PAGE = 1000
@@ -28,24 +28,30 @@ async function byChunks<T>(ids: string[], query: (chunk: string[]) => Promise<T[
   return rows
 }
 
-// The file's company and the other companies of its account that the user can see.
-export async function loadCompanies(supabase: Client, organizationId: string): Promise<Companies & { tenant_id: string }> {
-  const { data: org, error } = await supabase.from("organizations").select("tenant_id").eq("id", organizationId).single()
-  if (error) throw error
-  const { data, error: listError } = await supabase
-    .from("organizations")
-    .select("id, contact_id, contact:contacts!organizations_contact_id_fkey(legal_name, display_name, tax_id)")
-    .eq("tenant_id", org.tenant_id)
-  if (listError) throw listError
-  const companies: OwnCompany[] = (data ?? []).map((o) => ({
-    organization_id: o.id,
-    contact_id: o.contact_id,
-    names: [o.contact?.legal_name, o.contact?.display_name].filter((n): n is string => !!n),
-    tax_id: o.contact?.tax_id ?? null,
-  }))
-  const current = companies.find((c) => c.organization_id === organizationId)
-  if (!current) throw new Error("company not found")
-  return { tenant_id: org.tenant_id, current, others: companies.filter((c) => c !== current) }
+// Every company where the user may write (role admin or member), in any account.
+// Same rule as user-provider and private.org_role(): the company membership wins.
+export async function loadCompanies(supabase: Client, userId: string): Promise<OwnCompany[]> {
+  const [memberships, organizations] = await Promise.all([
+    allRows((from, to) => supabase.from("memberships")
+      .select("tenant_id, organization_id, role").eq("user_id", userId).order("id").range(from, to)),
+    allRows((from, to) => supabase.from("organizations")
+      .select("id, tenant_id, contact_id, contact:contacts!organizations_contact_id_fkey(legal_name, display_name, tax_id)")
+      .eq("active", true).order("id").range(from, to)),
+  ])
+  return organizations
+    .filter((o) => {
+      const own = memberships.find((m) => m.organization_id === o.id)
+      const group = memberships.find((m) => m.organization_id === null && m.tenant_id === o.tenant_id)
+      const role = (own ?? group)?.role
+      return role === "admin" || role === "member"
+    })
+    .map((o) => ({
+      organization_id: o.id,
+      tenant_id: o.tenant_id,
+      contact_id: o.contact_id,
+      names: [o.contact?.legal_name, o.contact?.display_name].filter((n): n is string => !!n),
+      tax_id: o.contact?.tax_id ?? null,
+    }))
 }
 
 export function createCatalogue(supabase: Client, organizationId: string, tenantId: string): Catalogue {

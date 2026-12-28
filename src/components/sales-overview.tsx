@@ -76,7 +76,7 @@ export function SalesOverview() {
       <SectionTabs tabs={SALES_TABS} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">Ventes</h1>
-        <ReadDocumentButton onChanged={refresh} />
+        <ReadDocumentButton openedFrom="sale" onChanged={refresh} />
       </div>
       <PipelineBar boxes={pipeline} selected={stage} onSelect={setStage} className="lg:grid-cols-8" />
       {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}

@@ -4,9 +4,10 @@ import type { DecisionInputPart } from "openai/resources/decisions"
 import type { ResponseInputContent } from "openai/resources/responses/responses"
 import { extractText, getDocumentProxy } from "unpdf"
 import { noPick } from "../match"
-import { MEDIUM, type ReadDocument, type ReadingResult, type ReadingType, type UnusableReason } from "../reading"
+import { MEDIUM, type OpenedFrom, type ReadDocument, type ReadingResult, type ReadingType, type UnusableReason } from "../reading"
 import { runChecks } from "./checks"
-import { matchDocument, type Catalogue, type Companies, type Parties } from "./decide"
+import { findCompany, matchFor, unmatched } from "./company"
+import type { Catalogue, OwnCompany, Parties } from "./decide"
 import { normalizeDocument, READ_INSTRUCTIONS, READ_SCHEMA } from "./document"
 import { addUsage, choiceOf, decide, predicateOf, technicalError, type AiClient, type Question, type Usage } from "./openai"
 
@@ -43,8 +44,11 @@ export type ReadDeps = {
   ai: AiClient
   model: string
   usage: Usage
-  companies: Companies
-  catalogue: Catalogue
+  companies: OwnCompany[]                                 // where the user may write
+  fileOrganizationId: string | null                       // the company the file was added in
+  openedFrom?: OpenedFrom
+  catalogueFor: (company: OwnCompany) => Catalogue
+  onCompany: (company: OwnCompany) => Promise<void>       // the company is known: before matching
   onPages: (pages: number) => Promise<void>    // called once, before anything can fail
 }
 
@@ -67,9 +71,32 @@ const TYPES: { value: ReadingType; description: string }[] = [
   { value: "other", description: "Anything else: contract, bank statement, letter, form..." },
 ]
 
+// What the tab the window was opened from allows, the default first.
+const OPENED_FROM: Record<OpenedFrom, ReadingType[]> = {
+  sale: ["order"],
+  purchase: ["purchase_invoice", "receipt", "purchase_quote", "purchase_credit_note", "expense"],
+}
+
+// The paper does not clearly tell its type: the tab decides.
+function pickType(probabilities: { value: string; probability: number }[], openedFrom?: OpenedFrom): ReadingResult["type"] {
+  const top = probabilities[0]
+  if ((!top || top.probability < MEDIUM) && openedFrom) {
+    const allowed = OPENED_FROM[openedFrom]
+    const best = probabilities.find((p) => allowed.includes(p.value as ReadingType))
+    return {
+      value: (best?.value as ReadingType | undefined) ?? allowed[0],
+      probability: best?.probability ?? 0,
+      by: "opened_from",
+    }
+  }
+  return top ? { value: top.value as ReadingType, probability: top.probability, by: "decision" } : null
+}
+
 async function sortDocument(deps: ReadDeps, content: DecisionInputPart[]): Promise<Sorted> {
-  const own = deps.companies.current
-  const us = `We are ${JSON.stringify(own.names[0] ?? "")}${own.tax_id ? `, tax id ${JSON.stringify(own.tax_id)}` : ""}.`
+  const list = deps.companies.slice(0, 50)
+    .map((c) => `${JSON.stringify(c.names[0] ?? "")}${c.tax_id ? ` (tax id ${JSON.stringify(c.tax_id)})` : ""}`)
+    .join("; ")
+  const us = `We are one of these companies: ${list}.`
   const questions: Question[] = [
     {
       type: "choice",
@@ -99,7 +126,7 @@ async function sortDocument(deps: ReadDeps, content: DecisionInputPart[]): Promi
   return {
     unusable: null,
     stop: top?.value === "other" && top.probability >= MEDIUM,
-    type: top ? { value: top.value as ReadingType, probability: top.probability } : null,
+    type: pickType(choiceOf(type) ?? [], deps.openedFrom),
     parties,
   }
 }
@@ -139,7 +166,7 @@ function stopped(sorted: Sorted): ReadOutcome {
   return {
     status: "unusable",
     result: {
-      version: 1, unusable: sorted.unusable, type: sorted.type, issued_by_us: false, addressed_to: null,
+      version: 1, unusable: sorted.unusable, type: sorted.type, company: noPick(), issued_by_us: false, addressed_to: null,
       document: null, contact: noPick(), lines: [], source: noPick(), checks: [],
     },
   }
@@ -186,18 +213,28 @@ export async function readFile(file: { bytes: Uint8Array; mime: string }, deps: 
       sorted = await sortDocument(deps, [{ type: "input_json", data: doc }])
     } catch (error) {
       console.error("ai sorting failed:", technicalError(error))
-      sorted = { unusable: null, stop: false, type: null, parties: { issuedByUs: null, addressedToUs: null } }
+      sorted = {
+        unusable: null, stop: false, type: pickType([], deps.openedFrom), parties: { issuedByUs: null, addressedToUs: null },
+      }
     }
     if (sorted.stop) return stopped(sorted)
   }
 
-  const matching = await matchDocument({
-    ai: deps.ai, usage: deps.usage, doc, type: sorted.type?.value ?? null, parties: sorted.parties,
-    companies: deps.companies, catalogue: deps.catalogue,
-  })
+  const company = await findCompany(doc, deps.companies, deps.fileOrganizationId, deps.ai, deps.usage)
+  const own = deps.companies.find((c) => c.organization_id === company.id)
+  let matching
+  if (own) {
+    await deps.onCompany(own)
+    matching = await matchFor({
+      ai: deps.ai, usage: deps.usage, doc, type: sorted.type?.value ?? null, parties: sorted.parties,
+      companies: deps.companies, company: own, catalogue: deps.catalogueFor(own),
+    })
+  } else {
+    matching = unmatched(doc, deps.companies, sorted.parties)
+  }
 
   return {
     status: "done",
-    result: { version: 1, unusable: null, type: sorted.type, document: doc, ...matching, checks: runChecks(doc, pdfText) },
+    result: { version: 1, unusable: null, type: sorted.type, company, document: doc, ...matching, checks: runChecks(doc, pdfText) },
   }
 }

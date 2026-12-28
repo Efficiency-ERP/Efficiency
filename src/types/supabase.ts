@@ -22,7 +22,7 @@ export type Database = {
           credits: number
           error: string | null
           id: string
-          organization_id: string
+          organization_id: string | null
           pages: number
           result: Json | null
           status: string
@@ -37,7 +37,7 @@ export type Database = {
           credits?: number
           error?: string | null
           id?: string
-          organization_id: string
+          organization_id?: string | null
           pages: number
           result?: Json | null
           status?: string
@@ -51,7 +51,7 @@ export type Database = {
           credits?: number
           error?: string | null
           id?: string
-          organization_id?: string
+          organization_id?: string | null
           pages?: number
           result?: Json | null
           status?: string
@@ -527,7 +527,7 @@ export type Database = {
           file_name: string
           id: string
           mime_type: string
-          organization_id: string
+          organization_id: string | null
           sha256: string
           size_bytes: number
           storage_path: string
@@ -541,7 +541,7 @@ export type Database = {
           file_name: string
           id?: string
           mime_type: string
-          organization_id: string
+          organization_id?: string | null
           sha256: string
           size_bytes: number
           storage_path: string
@@ -554,7 +554,7 @@ export type Database = {
           file_name?: string
           id?: string
           mime_type?: string
-          organization_id?: string
+          organization_id?: string | null
           sha256?: string
           size_bytes?: number
           storage_path?: string

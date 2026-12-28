@@ -1,12 +1,14 @@
 // From what was read on a paper to a draft document. The database calculates the
 // totals; a reading only ever makes a draft.
 import type { ReadableType, ReadingResult, ReadLine } from "@/lib/ai/reading"
+import { needsMatch } from "@/lib/ai/reading-choice"
 import { pickedId, printedText } from "@/lib/ai/reading-lines"
 import { DOC_TYPES, type DocType } from "@/lib/documents/kinds"
 import { purchaseVatTaxes, stampDutyTax } from "@/lib/documents/purchase-checks"
 import { getArticles, getTaxes, type ArticleWithTaxes } from "@/lib/supabase/articles"
 import { attachToDocument } from "@/lib/supabase/attachments"
 import { getContactTerms } from "@/lib/supabase/contacts"
+import { getLatestReading, getReading, matchAttachment, resultOf } from "@/lib/supabase/readings"
 import {
   deleteDraft, getAllPackagings, getCatalogue, getStockedArticleIds, saveDraft,
   type DraftInput, type DraftLineInput, type DraftVat,
@@ -133,7 +135,7 @@ export function draftFromReading(args: Args): DraftInput {
   }
 }
 
-// Writes the draft and ties the file to it. reading null = an empty draft.
+// Writes the draft and ties the file to it, in that company. reading null = an empty draft.
 export async function createDraftFromFile({ attachmentId, organization, type, reading }: {
   attachmentId: string
   organization: Company
@@ -150,10 +152,25 @@ export async function createDraftFromFile({ attachmentId, organization, type, re
     reading, type: DOC_TYPES[type], organization, articles, packagings, taxes, articleDefaults, stockedIds, customerDiscount,
   }))
   try {
-    await attachToDocument(attachmentId, id)
+    await attachToDocument(attachmentId, id, organization.id)
   } catch (err) {
     await deleteDraft(id)
     throw err
   }
   return id
+}
+
+// The draft of a file, with the company and type the user chose: matched again first
+// when its reading was made for others.
+export async function draftForChoice({ attachmentId, organization, type }: {
+  attachmentId: string
+  organization: Company
+  type: ReadableType
+}): Promise<string> {
+  let reading = resultOf(await getLatestReading(attachmentId))
+  if (needsMatch(reading, organization.id, type)) {
+    const matched = await matchAttachment({ attachment_id: attachmentId, organization_id: organization.id, type })
+    reading = resultOf(await getReading(matched.reading_id))
+  }
+  return createDraftFromFile({ attachmentId, organization, type, reading })
 }

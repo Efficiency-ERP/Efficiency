@@ -41,7 +41,7 @@ export async function decide(ai: AiClient, usage: Usage, content: DecisionInputP
 // Any number of questions, a few requests at a time. A request that fails leaves
 // its questions unanswered (null): what was read is not lost.
 export async function decideAll(
-  ai: AiClient, usage: Usage, content: DecisionInputPart[], questions: Question[],
+  ai: AiClient, usage: Usage, content: DecisionInputPart[], questions: Question[], onError?: () => void,
 ): Promise<(Answer | null)[]> {
   const answers: (Answer | null)[] = questions.map(() => null)
   const starts: number[] = []
@@ -53,6 +53,7 @@ export async function decideAll(
         got.forEach((a, i) => { answers[start + i] = a })
       } catch (error) {
         console.error("ai decision failed:", technicalError(error))
+        onError?.()
       }
     }
   }

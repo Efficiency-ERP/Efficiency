@@ -20,12 +20,13 @@ const NONE = "aucun"
 
 export type OwnCompany = {
   organization_id: string
+  tenant_id: string
   contact_id: string
   names: string[]                    // legal and display name
   tax_id: string | null
 }
 
-export type Companies = { current: OwnCompany; others: OwnCompany[] }   // the account's companies
+export type Companies = { current: OwnCompany; others: OwnCompany[] }   // the company matched for, and the user's others
 export type CatalogueContact = { id: string; legal_name: string; display_name: string; tax_id: string | null }
 export type CatalogueArticle = { id: string; code: string; name: string; unit: string | null }
 export type SupplierRef = { article_id: string; supplier_code: string | null; raw_label: string | null; normalized_label: string | null }
@@ -60,10 +61,11 @@ export type MatchInput = {
   parties: Parties
   companies: Companies
   catalogue: Catalogue
+  onError?: () => void               // a step failed: its choices are left empty
 }
 
 // The issuer is this company: by tax id, or by name when one of the two has none.
-function isOwnIssuer(doc: ReadDocument, own: OwnCompany): boolean {
+export function isOwnIssuer(doc: ReadDocument, own: OwnCompany): boolean {
   const { tax_id, name } = doc.issuer
   if (tax_id && own.tax_id) return sameTaxId(tax_id, own.tax_id)
   const printed = normalizeLabel(name)
@@ -140,7 +142,7 @@ async function matchContact(input: MatchInput, content: DecisionInputPart[]): Pr
     })),
     "None of these contacts is the issuer",
   )
-  const [answer] = await decideAll(input.ai, input.usage, content, [question])
+  const [answer] = await decideAll(input.ai, input.usage, content, [question], input.onError)
   return read(answer)
 }
 
@@ -195,7 +197,7 @@ const ask = (pending: Pending, question: Question, apply: (answer: Answer | null
   pending.apply.push(apply)
 }
 const run = async (input: MatchInput, content: DecisionInputPart[], pending: Pending) => {
-  const answers = await decideAll(input.ai, input.usage, content, pending.questions)
+  const answers = await decideAll(input.ai, input.usage, content, pending.questions, input.onError)
   pending.apply.forEach((apply, i) => apply(answers[i]))
 }
 
@@ -220,6 +222,7 @@ export async function matchDocument(input: MatchInput): Promise<Matching> {
       await work()
     } catch (error) {
       console.error(`ai matching, ${name} failed:`, technicalError(error))
+      input.onError?.()
     }
   }
 

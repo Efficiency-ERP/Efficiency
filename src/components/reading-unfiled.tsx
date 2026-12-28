@@ -13,20 +13,17 @@ import { useContactsStore } from "@/contexts/contacts-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
 import type { ReadableType } from "@/lib/ai/reading"
+import { defaultCompany, isReadable, READABLE_TYPES, suggestedFirst } from "@/lib/ai/reading-choice"
 import { percent, plainText } from "@/lib/ai/reading-lines"
-import { createDraftFromFile } from "@/lib/ai/to-draft"
+import { draftForChoice } from "@/lib/ai/to-draft"
 import { DOC_TYPES, docHref, docTypeOf, documentNumber, money, statusLabel } from "@/lib/documents/kinds"
 import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
 import {
   attachToDocument, deleteAttachment, getUnfiledFiles, searchDocuments, type FoundDocument, type UnfiledAttachment,
 } from "@/lib/supabase/attachments"
-import { getLatestReading, pagesReadThisMonth, readAttachment, resultOf } from "@/lib/supabase/readings"
+import { pagesReadThisMonth, readAttachment, resultOf } from "@/lib/supabase/readings"
 import type { OrganizationWithContact } from "@/types/database"
-
-const TYPES: ReadableType[] = ["purchase_invoice", "receipt", "purchase_quote", "purchase_credit_note", "order"]
-
-const isReadable = (value: string): value is ReadableType => (TYPES as string[]).includes(value)
 
 const typeName = (t: ReadableType) => DOC_TYPES[t].singular
 
@@ -69,6 +66,9 @@ export function UnfiledFiles() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [types, setTypes] = useState<Record<string, ReadableType>>({})
+  const [companies, setCompanies] = useState<Record<string, string>>({})
+  const writable = organizations.filter((o) => roles[o.id] === "admin" || roles[o.id] === "member")
+  const writableIds = writable.map((o) => o.id)
   const [attaching, setAttaching] = useState<UnfiledAttachment | null>(null)
 
   const fetchAll = useCallback(() => Promise.all([getUnfiledFiles(orgFilter), pagesReadThisMonth()]), [orgFilter])
@@ -103,8 +103,13 @@ export function UnfiledFiles() {
   })
 
   const create = (file: UnfiledAttachment, organization: OrganizationWithContact, type: ReadableType) => run(file.id, async () => {
-    const reading = resultOf(await getLatestReading(file.id))
-    const id = await createDraftFromFile({ attachmentId: file.id, organization, type, reading })
+    let id: string
+    try {
+      id = await draftForChoice({ attachmentId: file.id, organization, type })
+    } catch (err) {
+      await reload()        // the file may have changed company on the way
+      throw err
+    }
     const target = DOC_TYPES[type]
     router.push(docHref({ id, kind: target.kind, subtype: target.subtype, flow: target.flow }))
   })
@@ -118,7 +123,7 @@ export function UnfiledFiles() {
     }
   })
 
-  const showCompany = selectedOrgId === "all" && organizations.length > 1
+  const showCompany = organizations.length > 1
   const columns = 4 + (showCompany ? 1 : 0)
 
   return (
@@ -149,10 +154,13 @@ export function UnfiledFiles() {
                 <TableRow><TableCell colSpan={columns} className="text-center text-muted-foreground">Aucun fichier à classer</TableCell></TableRow>
               )}
               {files.map((f) => {
-                const organization = organizations.find((o) => o.id === f.organization_id)
-                const writable = roles[f.organization_id] === "admin" || roles[f.organization_id] === "member"
-                const proposed = resultOf(f.reading)?.type?.value
-                const type = types[f.id] ?? (proposed && isReadable(proposed) ? proposed : undefined)
+                const result = resultOf(f.reading)
+                // a file whose company is not known is only seen by who added it
+                const allowed = f.organization_id ? writableIds.includes(f.organization_id) : writable.length > 0
+                const companyId = companies[f.id] ?? defaultCompany(f.organization_id, result, writableIds)
+                const organization = writable.find((o) => o.id === companyId)
+                const proposed = result?.type?.value
+                const type = types[f.id] ?? (isReadable(proposed) ? proposed : undefined)
                 return (
                   <TableRow key={f.id}>
                     <TableCell>
@@ -161,19 +169,33 @@ export function UnfiledFiles() {
                         {f.file_name}
                       </button>
                     </TableCell>
-                    {showCompany && <TableCell>{organizationName(organization)}</TableCell>}
+                    {showCompany && (
+                      <TableCell>
+                        {allowed ? (
+                          <Select value={companyId} onValueChange={(v) => setCompanies((prev) => ({ ...prev, [f.id]: v }))}>
+                            <SelectTrigger className="w-[180px]" aria-label="Société"><SelectValue placeholder="À choisir" /></SelectTrigger>
+                            <SelectContent>
+                              {suggestedFirst(writable, result).map((o) => (
+                                <SelectItem key={o.id} value={o.id}>{organizationName(o)}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        ) : organizationName(organizations.find((o) => o.id === f.organization_id))}
+                      </TableCell>
+                    )}
                     <TableCell>{new Date(f.created_at).toLocaleDateString("fr-FR")}</TableCell>
                     <TableCell><Content file={f} /></TableCell>
                     <TableCell>
-                      {writable && organization && (
+                      {allowed && (
                         <div className="flex flex-wrap items-center gap-2">
                           <Select value={type ?? ""} onValueChange={(v) => setTypes((prev) => ({ ...prev, [f.id]: v as ReadableType }))}>
                             <SelectTrigger className="w-[190px]" aria-label="Type de document"><SelectValue placeholder="Type de document" /></SelectTrigger>
                             <SelectContent>
-                              {TYPES.map((t) => <SelectItem key={t} value={t}>{typeName(t)}</SelectItem>)}
+                              {READABLE_TYPES.map((t) => <SelectItem key={t} value={t}>{typeName(t)}</SelectItem>)}
                             </SelectContent>
                           </Select>
-                          <Button size="sm" disabled={!type || busy !== null} onClick={() => create(f, organization, type!)}>Créer le brouillon</Button>
+                          <Button size="sm" disabled={!type || !organization || busy !== null}
+                            onClick={() => create(f, organization!, type!)}>Créer le brouillon</Button>
                           <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => read(f)}>
                             {busy === f.id ? "En cours..." : f.reading ? "Relire" : "Lire"}
                           </Button>
@@ -198,9 +220,14 @@ export function UnfiledFiles() {
   )
 }
 
-// Ties a file to an existing document of its company.
+// Ties a file to an existing document of its company, or of any of the user's
+// companies when the file's is not known.
 function AttachDialog({ file, onClose, onDone }: { file: UnfiledAttachment; onClose: () => void; onDone: () => void }) {
   const { contacts } = useContactsStore()
+  const { organizations, roles } = useUser()
+  // as one text: the search starts again only when the companies change
+  const companyIds = file.organization_id
+    ?? organizations.filter((o) => roles[o.id] === "admin" || roles[o.id] === "member").map((o) => o.id).join(",")
   const [text, setText] = useState("")
   const [found, setFound] = useState<FoundDocument[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -211,17 +238,17 @@ function AttachDialog({ file, onClose, onDone }: { file: UnfiledAttachment; onCl
     const wanted = plainText(text)
     const ids = wanted ? contacts.filter((c) => plainText(c.display_name).includes(wanted)).map((c) => c.id) : []
     const timer = setTimeout(() => {
-      searchDocuments(file.organization_id, text, ids)
+      searchDocuments(companyIds.split(","), text, ids)
         .then((list) => { if (!cancelled) { setFound(list); setError(null) } })
         .catch((err) => { if (!cancelled) setError(errorMessage(err, "La recherche a échoué")) })
     }, 250)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [text, contacts, file.organization_id])
+  }, [text, contacts, companyIds])
 
-  const choose = async (documentId: string) => {
+  const choose = async (document: FoundDocument) => {
     setBusy(true)
     try {
-      await attachToDocument(file.id, documentId)
+      await attachToDocument(file.id, document.id, document.organization_id)
       onDone()
     } catch (err) {
       setError(errorMessage(err, "Le fichier n'a pas pu être relié"))
@@ -246,10 +273,13 @@ function AttachDialog({ file, onClose, onDone }: { file: UnfiledAttachment; onCl
                   {docTypeOf(d).singular} {documentNumber(d)}
                   {d.external_number ? ` (${d.external_number})` : ""}
                   <span className="block text-xs text-muted-foreground">
-                    {[contacts.find((c) => c.id === d.contact_id)?.display_name, d.date, statusLabel(d)].filter(Boolean).join(" · ")}
+                    {[
+                      file.organization_id ? null : organizationName(organizations.find((o) => o.id === d.organization_id)),
+                      contacts.find((c) => c.id === d.contact_id)?.display_name, d.date, statusLabel(d),
+                    ].filter(Boolean).join(" · ")}
                   </span>
                 </span>
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => choose(d.id)}>Relier</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => choose(d)}>Relier</Button>
               </li>
             ))}
           </ul>

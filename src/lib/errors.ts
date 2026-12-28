@@ -25,6 +25,8 @@ function documentErrorMessage(message: string | undefined): string | null {
   // files (checked first: "cannot be changed" also appears below)
   if (m.includes("the file of an issued document is kept")) return "Le fichier d'un document émis ou annulé est conservé"
   if (m.includes("attachments: a file cannot be changed")) return "Un fichier ne se modifie pas : ajoutez-en un autre"
+  if (m.includes("the company of a file changes only while it has no document")) return "La société d'un fichier ne se change que tant qu'il n'est joint à aucun document"
+  if (m.includes("a file is stored in the folder of the person who adds it")) return "Ce fichier n'a pas pu être enregistré sous votre nom : reconnectez-vous et ajoutez-le à nouveau"
   if (m.includes("the file and the document must be in the same company")) return "Le fichier et le document doivent être de la même société"
   if (m.includes("choose a contact before issuing")) return "Choisissez un contact avant de continuer"
   if (m.includes("add at least one line before issuing")) return "Ajoutez au moins une ligne avant d'émettre le document"

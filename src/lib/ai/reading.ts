@@ -58,6 +58,16 @@ export type ReadPick = {
   suggestions: { id: string; probability: number }[]   // best first, at most 3, never the chosen one
 }
 
+// Which of the user's companies the paper is for. id null = the user chooses it before the
+// draft is made. only: the user has one company; selected: the paper says nothing, so the
+// company the file was added in.
+export type CompanyPick = Omit<ReadPick, "by"> & { by: ReadPick["by"] | "only" | "selected" }
+
+// opened_from: the paper does not tell, so the tab (Achats or Ventes) decided. user: chosen on screen.
+export type TypePick = { value: ReadingType; probability: number; by: "decision" | "opened_from" | "user" }
+
+export type OpenedFrom = "purchase" | "sale"
+
 export type LineNature = "goods" | "service" | "crate" | "expense"
 
 export type LineDecision = {
@@ -76,7 +86,8 @@ export type UnusableReason = "unreadable" | "not_business"
 export type ReadingResult = {
   version: 1
   unusable: UnusableReason | null
-  type: { value: ReadingType; probability: number } | null
+  type: TypePick | null
+  company: CompanyPick               // contact, lines and source are matched for this company and this type
   issued_by_us: boolean
   addressed_to: { organization_id: string | null; probability: number } | null   // null = no doubt or not known
   document: ReadDocument | null      // null when stopped before reading
@@ -85,6 +96,13 @@ export type ReadingResult = {
   source: ReadPick                       // open order or receipt it seems to follow: a proposal
   checks: ReadingCheck[]
 }
+
+// POST /api/ai/read: reads a file.
+export type ReadRequest = { attachment_id: string; opened_from?: OpenedFrom }
+
+// POST /api/ai/match: the user gave the company or the type of a file already read.
+// Matches again without reading again.
+export type MatchRequest = { attachment_id: string; organization_id: string; type: ReadableType }
 
 export type ReadResponse =
   | { ok: true; reading_id: string; status: "done" | "unusable" }

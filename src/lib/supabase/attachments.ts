@@ -1,8 +1,8 @@
 import { createClient } from "@/lib/supabase/client"
 import type { AiReading, Attachment, Document } from "@/types/database"
 
-// Files of a company: a private bucket, one row per file. A file without a
-// document waits in "À classer".
+// Files: a private bucket, one row per file. A file without a document waits in
+// "À classer"; its company may not be known yet (then only who added it sees it).
 
 const BUCKET = "attachments"
 const MAX_BYTES = 10 * 1024 * 1024          // the bucket's limit
@@ -82,11 +82,15 @@ async function sha256Of(blob: Blob): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
 }
 
-export async function uploadAttachment(organizationId: string, file: File, documentId: string | null): Promise<UploadedAttachment> {
+export async function uploadAttachment(
+  organizationId: string | null, file: File, documentId: string | null,
+): Promise<UploadedAttachment> {
   const supabase = createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) throw new Error("Session expirée. Reconnectez-vous.")
   const { blob, name, mime } = await prepare(file)
   const sha256 = await sha256Of(blob)
-  const path = `${organizationId}/${crypto.randomUUID()}.${EXTENSIONS[mime]}`
+  const path = `${user.id}/${crypto.randomUUID()}.${EXTENSIONS[mime]}`
   const upload = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: mime })
   if (upload.error) throw upload.error
   const { data, error } = await supabase.from("attachments")
@@ -99,9 +103,10 @@ export async function uploadAttachment(organizationId: string, file: File, docum
     await supabase.storage.from(BUCKET).remove([path])
     throw error
   }
+  // over every file the user sees, whatever its company
   const same = await supabase.from("attachments")
     .select(`*, document:documents(${DOCUMENT_COLUMNS})`)
-    .eq("organization_id", organizationId).eq("sha256", sha256).neq("id", data.id)
+    .eq("sha256", sha256).neq("id", data.id)
     .order("created_at", { ascending: false })
   // the file is stored: a failed search for duplicates must not lose it
   return { ...data, duplicates: same.error ? [] : (same.data || []) as unknown as Duplicate[] }
@@ -114,11 +119,14 @@ export async function getDocumentFiles(documentId: string): Promise<Attachment[]
   return data || []
 }
 
+// The files of a company and those whose company is not known yet.
+const ofCompany = (organizationId: string) => `organization_id.eq.${organizationId},organization_id.is.null`
+
 // Files waiting in "À classer", with their latest reading. organizationId null = all companies.
 export async function getUnfiledFiles(organizationId: string | null): Promise<UnfiledAttachment[]> {
   const supabase = createClient()
   let query = supabase.from("attachments").select("*").is("document_id", null).order("created_at", { ascending: false })
-  if (organizationId) query = query.eq("organization_id", organizationId)
+  if (organizationId) query = query.or(ofCompany(organizationId))
   const { data, error } = await query
   if (error) throw error
   const files = data || []
@@ -133,7 +141,7 @@ export async function getUnfiledFiles(organizationId: string | null): Promise<Un
 
 export async function countUnfiledFiles(organizationId: string | null): Promise<number> {
   let query = createClient().from("attachments").select("id", { count: "exact", head: true }).is("document_id", null)
-  if (organizationId) query = query.eq("organization_id", organizationId)
+  if (organizationId) query = query.or(ofCompany(organizationId))
   const { count, error } = await query
   if (error) throw error
   return count ?? 0
@@ -145,27 +153,32 @@ export async function getSignedUrl(storagePath: string): Promise<string> {
   return data.signedUrl
 }
 
-export async function attachToDocument(attachmentId: string, documentId: string): Promise<void> {
-  const { error } = await createClient().from("attachments").update({ document_id: documentId }).eq("id", attachmentId)
+// The file takes the document's company with it: it cannot change once attached.
+export async function attachToDocument(attachmentId: string, documentId: string, organizationId: string): Promise<void> {
+  const { error } = await createClient().from("attachments")
+    .update({ organization_id: organizationId, document_id: documentId }).eq("id", attachmentId)
   if (error) throw error
 }
 
-// The row first, then the file: the bucket only lets go of a file without a row.
+// The file first, then the row: the bucket lets go of a file while its row shows
+// that it may be removed.
 export async function deleteAttachment(attachment: Pick<Attachment, "id" | "storage_path">): Promise<void> {
   const supabase = createClient()
-  const { error } = await supabase.from("attachments").delete().eq("id", attachment.id)
-  if (error) throw error
   const removed = await supabase.storage.from(BUCKET).remove([attachment.storage_path])
   if (removed.error) throw removed.error
+  const { error } = await supabase.from("attachments").delete().eq("id", attachment.id)
+  if (error) throw error
 }
 
-export type FoundDocument = AttachedDocument & { external_number: string | null; date: string; contact_id: string | null }
+export type FoundDocument = AttachedDocument & {
+  organization_id: string; external_number: string | null; date: string; contact_id: string | null
+}
 
-// Documents of a company to tie a file to: by our number, theirs, or the contact.
-export async function searchDocuments(organizationId: string, text: string, contactIds: string[]): Promise<FoundDocument[]> {
+// Documents of these companies to tie a file to: by our number, theirs, or the contact.
+export async function searchDocuments(organizationIds: string[], text: string, contactIds: string[]): Promise<FoundDocument[]> {
   let query = createClient().from("documents")
-    .select(`${DOCUMENT_COLUMNS}, external_number, date, contact_id`)
-    .eq("organization_id", organizationId)
+    .select(`${DOCUMENT_COLUMNS}, organization_id, external_number, date, contact_id`)
+    .in("organization_id", organizationIds)
   // characters that have a meaning in the filter syntax are left out
   const wanted = text.replace(/[,()*%\\"]/g, " ").trim()
   if (wanted) {

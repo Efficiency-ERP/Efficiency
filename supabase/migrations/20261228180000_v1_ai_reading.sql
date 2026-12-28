@@ -5,7 +5,8 @@
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
--- Files: a private bucket. Path: <company>/<random name>.<extension>
+-- Files: a private bucket. Path: <who added it>/<random name>.<ext>
+-- (not the company: it can be found or corrected after the upload)
 -- ---------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('attachments', 'attachments', false, 10485760,
@@ -14,26 +15,30 @@ values ('attachments', 'attachments', false, 10485760,
 -- ---------------------------------------------------------------------
 -- attachments: a file, with or without a document. Without: it waits in
 -- "À classer". Deleting a draft sends its file back there.
+-- The company may be unknown at first: only the person who added the file
+-- sees it, until the reading or a user gives the company.
 -- ---------------------------------------------------------------------
 create table public.attachments (
   id               uuid primary key default gen_random_uuid(),
   created_at       timestamptz not null default now(),
   created_by       uuid references public.users(id) default auth.uid(),
   updated_at       timestamptz not null default now(),
-  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  organization_id  uuid references public.organizations(id) on delete cascade,   -- null = not known yet
   document_id      uuid references public.documents(id) on delete set null,
   storage_path     text not null unique,
   file_name        text not null,
   mime_type        text not null,
   size_bytes       int  not null check (size_bytes > 0),
   sha256           text not null,                    -- same file already added: warning
-  check (storage_path like organization_id::text || '/%')
+  check (document_id is null or organization_id is not null)
 );
-create index on public.attachments (organization_id, sha256);
+create index on public.attachments (organization_id);
+create index on public.attachments (sha256);
+create index on public.attachments (created_by) where organization_id is null;
 create index on public.attachments (document_id);
 
--- The file itself never changes. Once its document is issued (or cancelled),
--- the file stays with it.
+-- The file itself never changes. Its company can, while it has no document.
+-- Once its document is issued (or cancelled), the file stays with it.
 create or replace function private.attachments_guard()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
@@ -46,9 +51,20 @@ begin
   if tg_op = 'DELETE' then
     return old;
   end if;
-  if tg_op = 'UPDATE' and (new.organization_id, new.storage_path, new.mime_type, new.size_bytes, new.sha256)
-       is distinct from (old.organization_id, old.storage_path, old.mime_type, old.size_bytes, old.sha256) then
-    raise exception 'attachments: a file cannot be changed, add another one';
+  if tg_op = 'INSERT' then
+    new.created_by := coalesce(auth.uid(), new.created_by);
+    if new.storage_path not like new.created_by::text || '/%' then
+      raise exception 'attachments: a file is stored in the folder of the person who adds it';
+    end if;
+  else
+    if (new.created_by, new.storage_path, new.mime_type, new.size_bytes, new.sha256)
+         is distinct from (old.created_by, old.storage_path, old.mime_type, old.size_bytes, old.sha256) then
+      raise exception 'attachments: a file cannot be changed, add another one';
+    end if;
+    if new.organization_id is distinct from old.organization_id
+       and (new.organization_id is null or old.document_id is not null) then
+      raise exception 'attachments: the company of a file changes only while it has no document';
+    end if;
   end if;
   if new.document_id is not null
      and (select organization_id from public.documents where id = new.document_id) is distinct from new.organization_id then
@@ -65,32 +81,41 @@ create trigger log after insert or update or delete on public.attachments
 
 alter table public.attachments enable row level security;
 create policy member_all on public.attachments for all to authenticated
-  using (organization_id in (select private.user_org_ids()))
-  with check (organization_id in (select private.user_org_ids()));
+  using (organization_id in (select private.user_org_ids())
+         or (organization_id is null and created_by = (select auth.uid())))
+  with check (organization_id in (select private.user_org_ids())
+         or (organization_id is null and created_by = (select auth.uid())));
 
--- Stored files: members of the company. A file is removed after its row.
+-- Stored files. Added in one's own folder; then read by whoever sees the row.
+-- Removed before its row, unless the document is issued. A file without a row
+-- (upload cut short) belongs to the person who sent it.
+create or replace function private.attachment_exists(p_path text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.attachments where storage_path = p_path)
+$$;
+create policy attachments_add on storage.objects for insert to authenticated
+  with check (bucket_id = 'attachments' and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy attachments_read on storage.objects for select to authenticated
   using (bucket_id = 'attachments'
-         and (storage.foldername(name))[1] in (select id::text from private.user_org_ids() as id));
-create policy attachments_add on storage.objects for insert to authenticated
-  with check (bucket_id = 'attachments'
-         and (storage.foldername(name))[1] in (select id::text from private.user_org_ids() as id));
+         and (exists (select 1 from public.attachments a where a.storage_path = objects.name)
+              or ((storage.foldername(name))[1] = (select auth.uid())::text and not private.attachment_exists(name))));
 create policy attachments_remove on storage.objects for delete to authenticated
   using (bucket_id = 'attachments'
-         and (storage.foldername(name))[1] in (select id::text from private.user_org_ids() as id)
-         and not exists (select 1 from public.attachments a where a.storage_path = name));
+         and (exists (select 1 from public.attachments a left join public.documents d on d.id = a.document_id
+                       where a.storage_path = objects.name and coalesce(d.status, 'draft') = 'draft')
+              or ((storage.foldername(name))[1] = (select auth.uid())::text and not private.attachment_exists(name))));
 
 -- ---------------------------------------------------------------------
 -- ai_readings: one row per attempt. Written by the app's server only
--- (service role), read by the company's members. Kept when the file is
--- deleted, for the count.
+-- (service role), read by those who see the file. Kept when the file is
+-- deleted, for the count. Its company is the file's.
 -- ---------------------------------------------------------------------
 create table public.ai_readings (
   id               uuid primary key default gen_random_uuid(),
   created_at       timestamptz not null default now(),
   created_by       uuid references public.users(id),          -- given by the server
   updated_at       timestamptz not null default now(),
-  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  organization_id  uuid references public.organizations(id) on delete cascade,   -- null = not known yet
   attachment_id    uuid references public.attachments(id) on delete set null,
   status           text not null default 'running' check (status in ('running','done','unusable','failed')),
   pages            int  not null check (pages > 0),
@@ -124,7 +149,19 @@ create trigger touch before update on public.ai_readings
 
 alter table public.ai_readings enable row level security;
 create policy read on public.ai_readings for select to authenticated
-  using (organization_id in (select private.user_org_ids()));
+  using (organization_id in (select private.user_org_ids())
+         or (organization_id is null and created_by = (select auth.uid())));
+
+-- The company found or corrected on a file is also its readings'.
+create or replace function private.ai_readings_follow_file()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.ai_readings set organization_id = new.organization_id where attachment_id = new.id;
+  return null;
+end $$;
+create trigger readings_follow after update of organization_id on public.attachments
+  for each row when (new.organization_id is distinct from old.organization_id)
+  execute function private.ai_readings_follow_file();
 
 -- ---------------------------------------------------------------------
 -- Documents: where they come from, and what the paper says on each line
