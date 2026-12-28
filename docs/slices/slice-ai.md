@@ -112,7 +112,7 @@ real documents show misread numbers.
 - During the pilot: count only, no limit. The quotas are set from the measured pages and cost.
 - Subscriptions, payment of plans and packs are not part of this slice.
 
-## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (first version on preview; the company change is not applied yet)
+## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (applied to preview)
 
 - `attachments`: company, document (empty while in "À classer"), path, name, type, size, SHA-256; private bucket; access follows the company.
   The company can be empty until it is known. Files are stored in the folder of the person who adds them.
