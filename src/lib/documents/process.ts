@@ -117,7 +117,8 @@ const isSubtype = (d: ProcessDocument, subtype: string) => d.kind === "stock" &&
 // ---- crate accounts --------------------------------------------------------------
 // Crates are one account per organization and customer, not per affaire: the issued
 // returns are allocated first-in first-out to the oldest delivery notes. Computed on
-// every load, never stored.
+// every load, never stored. Purchases use it the other way round: a supplier's crates
+// that came in on receipts and that we have to send back.
 
 type CustomerCrates = {
   out: number                                // crates still at the customer, across all affaires
@@ -127,25 +128,27 @@ type CustomerCrates = {
   draftBack: ProcessDocument | null          // a draft return already started
 }
 
-type CrateAccounts = {
+export type CrateAccounts = {
   deliveries: Map<string, DeliveryCrates>
   customers: Map<string, CustomerCrates>
   surplus: Map<string, number>               // issued return -> crates returned beyond what was delivered
   allocated: Map<string, number>             // issued return -> crates that covered delivery notes
 }
 
-const customerKey = (d: ProcessDocument) => `${d.organizationId}|${d.contactId}`
+export const customerKey = (d: ProcessDocument) => `${d.organizationId}|${d.contactId}`
 
-function crateAccounts(documents: ProcessDocument[], returnable: Set<string>): CrateAccounts {
+export function crateAccounts(
+  documents: ProcessDocument[], returnable: Set<string>, movedBy: "delivery" | "receipt" = "delivery",
+): CrateAccounts {
   const accounts: CrateAccounts = { deliveries: new Map(), customers: new Map(), surplus: new Map(), allocated: new Map() }
   const perCustomer = new Map<string, ProcessDocument[]>()
   for (const d of documents) {
-    if (!d.contactId || !(isSubtype(d, "delivery") || isSubtype(d, "returnable_back"))) continue
+    if (!d.contactId || !(isSubtype(d, movedBy) || isSubtype(d, "returnable_back"))) continue
     const k = customerKey(d)
     perCustomer.set(k, [...(perCustomer.get(k) ?? []), d])
   }
   for (const [key, docs] of perCustomer) {
-    const deliveries = docs.filter((d) => isSubtype(d, "delivery") && d.status === "issued").sort(byDate)
+    const deliveries = docs.filter((d) => isSubtype(d, movedBy) && d.status === "issued").sort(byDate)
     const returns = docs.filter((d) => isSubtype(d, "returnable_back") && d.status === "issued").sort(byDate)
     for (const d of deliveries) {
       accounts.deliveries.set(d.id, { delivered: returnableQuantity(d, returnable), returned: 0, returns: [] })

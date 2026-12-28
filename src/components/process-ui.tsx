@@ -70,7 +70,7 @@ export function useProcessActions({ flow, reload, onConfirmDelivery }: {
         return
       }
       if (action.kind === "crates_back") {
-        const type = DOC_TYPES.returnable_back
+        const type = flow === "purchase" ? DOC_TYPES.supplier_returnable_back : DOC_TYPES.returnable_back
         const id = await createReturnableBackDraft(type, {
           organizationId: action.organizationId, contactId: action.contactId,
           articleId: action.articleId, quantity: action.quantity,

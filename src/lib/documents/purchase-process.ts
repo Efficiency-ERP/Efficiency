@@ -4,8 +4,8 @@
 import { DOC_TYPES, docHref, docTypeOf, documentNumber } from "@/lib/documents/kinds"
 import { isBilled, isDeliveryInvoiced, type BillingState } from "@/lib/documents/invoicing"
 import {
-  byDate, daysBetween, formatDate, groupByLinks, stillDue, withClosingFlag,
-  type Flag, type FlagAction, type Owner, type ProcessDocument, type ProcessInput, type ProcessLine, type ProcessLink,
+  byDate, crateAccounts, customerKey, daysBetween, formatDate, groupByLinks, stillDue, withClosingFlag,
+  type CrateAccounts, type Flag, type FlagAction, type Owner, type ProcessDocument, type ProcessInput, type ProcessLine, type ProcessLink,
 } from "@/lib/documents/process"
 
 export type PurchaseStage = "draft" | "receive" | "invoice" | "pay" | "done" | "lost"
@@ -36,6 +36,7 @@ type Context = {
   today: string
   byId: Map<string, ProcessDocument>
   billing: BillingState
+  crates: CrateAccounts                      // the suppliers' crates we hold
 }
 
 const isStock = (d: ProcessDocument, subtype: string) => d.kind === "stock" && d.subtype === subtype
@@ -46,12 +47,13 @@ export function groupPurchases(input: ProcessInput, today: string): PurchaseAffa
   const byId = new Map(documents.map((d) => [d.id, d]))
   // A return of the supplier's crates belongs to the supplier's account: it stands alone.
   const usable = links.filter((l) => byId.has(l.fromId) && byId.has(l.toId) && !isStock(byId.get(l.fromId)!, "returnable_back"))
+  const crates = crateAccounts(documents, returnableArticleIds, "receipt")
   const affaires = [...groupByLinks(documents, usable).values()].map((docs) => {
     const sorted = [...docs].sort(byDate)
     const ids = new Set(sorted.map((d) => d.id))
     const own = usable.filter((l) => ids.has(l.fromId))
     return buildAffaire(sorted, own, {
-      stocked: stockedArticleIds, returnable: returnableArticleIds, today,
+      stocked: stockedArticleIds, returnable: returnableArticleIds, today, crates,
       byId: new Map(sorted.map((d) => [d.id, d])),
       billing: {
         links: own,
@@ -240,7 +242,31 @@ const payRule: FlagRule = (a, ctx) =>
     }
   })
 
-const FLAG_RULES: FlagRule[] = [draftRule, receiveRule, invoiceRule, payRule]
+// Crates of the supplier still with us from this affaire. The return is one draft for the
+// supplier's whole account, as in sales.
+const cratesRule: FlagRule = (a, ctx) => {
+  const held = a.receipts.reduce((sum, r) => {
+    const entry = ctx.crates.deliveries.get(r.id)
+    return sum + (entry ? entry.delivered - entry.returned : 0)
+  }, 0)
+  const receipt = a.receipts.find((r) => r.contactId !== null)
+  const account = receipt ? ctx.crates.customers.get(customerKey(receipt)) : undefined
+  if (held <= 0 || !receipt?.contactId || !account) return []
+  const actions: FlagAction[] = account.draftBack
+    ? [{ kind: "open", label: "Ouvrir le retour", href: docHref(account.draftBack) }]
+    : account.articleId
+      ? [{
+        kind: "crates_back", label: "Rendre les casiers", organizationId: a.organizationId, contactId: receipt.contactId,
+        articleId: account.articleId, quantity: account.out,
+        note: account.severalArticles ? "Plusieurs types de casiers : le retour reprend le premier" : undefined,
+      }]
+      : []
+  return [{
+    key: "crates", label: `${held} casier${held > 1 ? "s" : ""} à rendre`, tone: "slate", owner: "us", actions,
+  }]
+}
+
+const FLAG_RULES: FlagRule[] = [draftRule, receiveRule, invoiceRule, payRule, cratesRule]
 
 // An order without a receipt, receipts no invoice covers, invoices without notes.
 function cancelActions(a: PurchaseAffaire, ctx: Context): FlagAction[] {
