@@ -1,10 +1,14 @@
 # Slice 3 — customer invoices, credit notes, debit notes
 
-**Status: UNDER TEST.**
-Database: one migration, `supabase/migrations/20261213120000_v1_slice3.sql`, applied to preview
-(`wsircykydwezvccabjps`) on 13 Dec 2026; the stored statements match the file. Production stays empty until go-live.
+**Status: LOCKED (28 Dec 2026).**
+Database: one migration, `supabase/migrations/20261213120000_v1_slice3.sql`.
+Preview (`wsircykydwezvccabjps`) is built from exactly this file: slice 3 was removed and the final file applied once,
+so its migration list holds `v1_slice1`, `v1_slice2` and `v1_slice3` and the stored statements match the files; the
+demo data was then reloaded. Approved 28 Dec 2026 and merged into `dev`. Production (`yxvtlhgopujigpszqdbt`) stays
+empty until go-live, when it gets the same files in order.
 Slice 2 is locked: what this migration changes in slice 2's tables is listed in `docs/slices/slice-2.md`,
 "Changes after lock".
+Pull request: https://github.com/Efficiency-ERP/Efficiency/pull/10
 
 ## Scope
 
@@ -68,7 +72,8 @@ Slice 2 is locked: what this migration changes in slice 2's tables is listed in 
 
 ## Open
 
-- Preview is rebuilt from the final file at lock (as for slice 2).
+- Stamp duty on credit and debit notes: none for now (provisional, cofounder question 12). A change is data or a
+  new migration, never an edit of this file.
 
 ## Changes after lock
 

@@ -10,7 +10,7 @@ https://claude.ai/artifact/DuNag41LNh9poDDnzjizXb
 - **Review** tab: each journey (Sales, Purchases, Stock & Production, Treasury). The decisions come first, then an **"As built"** block. That block lists the screens, the buttons and where the build differs from the plan.
 - **Slices** in this repo: `docs/slices/slice-N.md` (scope, decisions, checks for each slice).
 
-Done so far: slice 1 (contacts, articles, price lists), slice 2 (sales documents and stock), slice 3 (invoices, credit and debit notes; under test).
+Done so far: slice 1 (contacts, articles, price lists), slice 2 (sales documents and stock), slice 3 (invoices, credit and debit notes).
 Next: slice 4 (purchases), then AI reading of documents, then slice 5 (payments and treasury).
 
 ## Screen → file map
