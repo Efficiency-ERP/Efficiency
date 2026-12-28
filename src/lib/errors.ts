@@ -3,6 +3,8 @@ export function errorMessage(err: unknown, fallback = "L'enregistrement a échou
   const e = err as { code?: string; message?: string; details?: string } | null
   if (!e) return fallback
   if (e.code === "23505") {
+    if (e.message?.includes("documents_supplier_number_key")) return "Ce numéro de facture fournisseur est déjà enregistré"
+    if (e.message?.includes("supplier_article_refs")) return "Ce fournisseur a déjà une référence pour cet article"
     if (e.message?.includes("tax_id")) return "Ce matricule fiscal est déjà utilisé par un autre contact"
     if (e.message?.includes("code")) return "Ce code est déjà utilisé"
     if (e.message?.includes("barcode")) return "Ce code-barres est déjà utilisé"
@@ -16,11 +18,11 @@ export function errorMessage(err: unknown, fallback = "L'enregistrement a échou
   return e.message || fallback
 }
 
-// Messages raised by the document functions and triggers (slice 2).
+// Messages raised by the document functions and triggers (slices 2 to 4).
 function documentErrorMessage(message: string | undefined): string | null {
   if (!message) return null
   const m = message
-  if (m.includes("choose a contact before issuing")) return "Choisissez un client avant d'émettre le document"
+  if (m.includes("choose a contact before issuing")) return "Choisissez un contact avant de continuer"
   if (m.includes("add at least one line before issuing")) return "Ajoutez au moins une ligne avant d'émettre le document"
   if (m.includes("only a draft can be issued")) return "Seul un brouillon peut être émis"
   if (m.includes("only a draft can be deleted")) return "Seul un brouillon peut être supprimé"
@@ -29,12 +31,12 @@ function documentErrorMessage(message: string | undefined): string | null {
   if (m.includes("a draft is deleted, not cancelled")) return "Un brouillon se supprime, il ne s'annule pas"
   if (m.includes("cancel the delivery notes of this order first")) return "Annulez d'abord les bons de livraison de cette commande"
   if (m.includes("only an issued document can be continued")) return "Seul un document émis peut être poursuivi"
-  if (m.includes("nothing to copy")) return "Rien à reprendre sur ce document (tout est déjà livré ou aucune ligne ne convient)"
+  if (m.includes("nothing to copy")) return "Rien à reprendre sur ce document (tout est déjà livré ou reçu, ou aucune ligne ne convient)"
   // slice 3: invoices and notes
   if (m.includes("choose what to invoice")) return "Choisissez les documents à facturer"
   if (m.includes("only issued documents can be invoiced")) return "Seuls des documents émis peuvent être facturés"
-  if (m.includes("one invoice is for one company and one customer")) return "Une facture concerne une seule société et un seul client"
-  if (m.includes("only quotes, orders and delivery notes can be invoiced")) return "Seuls les devis, commandes et bons de livraison se facturent"
+  if (m.includes("one invoice is for one company and one customer")) return "Une facture concerne une seule société et un seul contact"
+  if (m.includes("only quotes, orders and delivery notes can be invoiced")) return "Seuls les devis, commandes, bons de livraison et réceptions se facturent"
   if (m.includes("nothing left to invoice")) return "Rien à facturer : tout est déjà facturé ou retourné"
   if (m.includes("only an issued invoice can be corrected")) return "Seule une facture émise peut être corrigée"
   if (m.includes("a credit or debit note corrects an issued invoice")) return "Un avoir ou une note de débit corrige une facture émise"
@@ -43,13 +45,19 @@ function documentErrorMessage(message: string | undefined): string | null {
   if (m.includes("an issued invoice cannot be cancelled")) return "Une facture émise ne s'annule pas : faites un avoir"
   if (m.includes("this document is invoiced")) return "Ce document est facturé : corrigez la facture par un avoir"
   if (m.includes("a draft invoice includes this document")) return "Une facture brouillon contient ce document : supprimez-la d'abord"
+  // slice 4: purchases
+  const supplierNumber = m.match(/this supplier number is already recorded as (\S+)/)
+  if (supplierNumber) return `Ce numéro de facture fournisseur est déjà enregistré : ${supplierNumber[1]}`
+  if (m.includes("cancel the receipts of this order first")) return "Annulez d'abord les réceptions de cette commande"
+  if (m.includes("cancel or delete the notes of this invoice first")) return "Annulez ou supprimez d'abord les avoirs et notes de débit de cette facture"
+  if (m.includes("sales and purchases are not invoiced together")) return "Les ventes et les achats ne se facturent pas ensemble"
   const invoiced = m.match(/documents: (\S+) is already invoiced/)
   if (invoiced) return `${invoiced[1]} est déjà facturé`
   if (m.includes("documents: not found")) return "Document introuvable"
   if (m.includes("not in the company's tenant")) return "Ce contact n'appartient pas au groupe de la société"
   if (m.includes("not in this company's catalogue")) return "Cet article n'est pas dans le catalogue de la société"
   if (m.includes("packaging belongs to another article")) return "Ce conditionnement appartient à un autre article"
-  if (m.includes("is not kept in stock")) return "Cet article n'est pas stocké (service ou frais) : il ne va pas sur un bon de livraison"
+  if (m.includes("is not kept in stock")) return "Cet article n'est pas stocké (service ou frais) : il ne va pas sur un bon de livraison ou de réception"
   const before = m.match(/documents: the date (\S+) is before the last issued (\S+) \((\S+)\)/)
   if (before) return `La date ${before[1]} est antérieure au dernier document émis (${before[2]}, ${before[3]})`
   const stock = m.match(/stock: (.+) already has a movement on (\S+) \(after (\S+)\)/)

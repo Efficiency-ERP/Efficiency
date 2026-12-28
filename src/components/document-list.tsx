@@ -14,10 +14,10 @@ import { useUser } from "@/contexts/user-context"
 import { STATUS_FILTERS, docHref, docTypeOf, documentNumber, money, type DocType } from "@/lib/documents/kinds"
 import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
-import { SALES_TABS } from "@/lib/section-tabs-config"
+import { PURCHASING_TABS, SALES_TABS } from "@/lib/section-tabs-config"
 import { listDocuments, type ListedDocument } from "@/lib/supabase/documents"
 
-// A list of one sales document type (or of the two kinds of returns).
+// A list of one document type (or of the two kinds of returns).
 // `types` lists the document types shown; each gets a "new" button
 // (or only those of `creatable`, e.g. invoices: notes start from an invoice).
 export function DocumentList({ title, types, creatable = types }: { title: string; types: DocType[]; creatable?: DocType[] }) {
@@ -29,7 +29,9 @@ export function DocumentList({ title, types, creatable = types }: { title: strin
   const [status, setStatus] = useState("all")
   const calculated = types[0].calculated
   const mixed = types.length > 1
-  const withDueDate = types.some((t) => t.key === "invoice")
+  const purchase = types[0].flow === "purchase"
+  const withDueDate = types.some((t) => t.key === "invoice" || t.key === "purchase_invoice")
+  const withSupplierNumber = types.some((t) => t.key === "receipt" || t.key === "purchase_invoice")
 
   useEffect(() => {
     let cancelled = false
@@ -55,10 +57,15 @@ export function DocumentList({ title, types, creatable = types }: { title: strin
     ...(mixed ? [{
       id: "type", header: "Type", cell: ({ row }) => docTypeOf(row.original).singular,
     } as ColumnDef<ListedDocument>] : []),
+    ...(withSupplierNumber ? [{
+      id: "external_number",
+      header: "N° fournisseur",
+      cell: ({ row }) => row.original.external_number || <span className="text-muted-foreground">-</span>,
+    } as ColumnDef<ListedDocument>] : []),
     { accessorKey: "date", header: "Date" },
     {
       id: "contact",
-      header: "Client",
+      header: purchase ? "Fournisseur" : "Client",
       accessorFn: (d) => d.contact?.display_name ?? "",
       cell: ({ row }) => row.original.contact?.display_name || <span className="text-muted-foreground">-</span>,
     },
@@ -85,7 +92,7 @@ export function DocumentList({ title, types, creatable = types }: { title: strin
 
   return (
     <div className="space-y-4">
-      <SectionTabs tabs={SALES_TABS} />
+      <SectionTabs tabs={purchase ? PURCHASING_TABS : SALES_TABS} />
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">{title}</h1>
         <div className="flex gap-2">

@@ -21,6 +21,16 @@ export type LineWarning = { text: string; href?: string; action?: string }
 
 export type LineQuantities = { ordered: number; delivered: number; remaining: number }
 
+type VatChoice = { taxId: string | null; deductible: boolean }
+
+export type LineVatProps = {
+  options: Tax[]                                // the VAT taxes that apply to purchases
+  isVat: (taxId: string | null) => boolean
+  of: (line: LineState) => VatChoice
+  exempt: boolean                               // the company recovers no VAT
+  onChange: (key: string, choice: VatChoice) => void
+}
+
 type Props = {
   type: DocType
   editable: boolean
@@ -29,7 +39,8 @@ type Props = {
   packagings: ArticlePackaging[]
   taxes: Tax[]
   warnings: Record<string, LineWarning[]>
-  progress?: Record<string, LineQuantities | null>      // issued orders: ordered / delivered / remaining
+  progress?: Record<string, LineQuantities | null>      // issued orders: ordered / delivered or received / remaining
+  vat?: LineVatProps                                    // purchases: the VAT of each line is chosen
   onArticle: (key: string, articleId: string) => void
   onPackaging: (key: string, packagingId: string | null) => void
   onQuantity: (key: string, text: string) => void
@@ -40,6 +51,40 @@ type Props = {
   onComponent: (key: string, index: number, patch: Partial<ComponentState>) => void
   onAddDiscount: (key: string) => void
 }
+
+// VAT select and "not deductible" box of one purchase line.
+function LineVat({ line, vat }: { line: LineState; vat: LineVatProps }) {
+  const { taxId, deductible } = vat.of(line)
+  const chosen = line.components.find((c) => c.taxId === taxId)
+  // a saved tax that is no longer valid stays selectable
+  const outdated = taxId !== null && !vat.options.some((t) => t.id === taxId) ? taxId : null
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Select value={taxId ?? NONE} onValueChange={(v) => vat.onChange(line.key, { taxId: v === NONE ? null : v, deductible })}>
+        <SelectTrigger className="h-7 w-[150px]" aria-label="TVA"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NONE}>Aucune TVA</SelectItem>
+          {vat.options.map((t) => <SelectItem key={t.id} value={t.id}>{taxLabel(t)}</SelectItem>)}
+          {outdated && <SelectItem value={outdated}>{chosen?.code ?? "TVA"}</SelectItem>}
+        </SelectContent>
+      </Select>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={vat.exempt || !deductible}
+          disabled={vat.exempt || taxId === null}
+          onChange={(e) => vat.onChange(line.key, { taxId, deductible: !e.target.checked })}
+        />
+        TVA non déductible
+      </label>
+      {chosen && chosen.id && !line.vat && chosen.state !== "disabled" && (
+        <span className="text-muted-foreground">= {money(chosen.computedAmount)}</span>
+      )}
+    </div>
+  )
+}
+
+const taxLabel = (t: Tax) => `${frLabel(t.labels, t.code)}${t.method === "percent" ? ` ${Number(t.rate)} %` : ""}`
 
 const articleLabel = (a: OrganizationArticle) => `${a.code ?? ""} — ${a.name ?? ""}`
 
@@ -64,7 +109,7 @@ export function DocumentLinesTable(p: Props) {
             <TableHead>Désignation</TableHead>
             <TableHead>Conditionnement</TableHead>
             <TableHead className="w-[110px]">Quantité</TableHead>
-            {p.progress && <TableHead className="text-right">Livré</TableHead>}
+            {p.progress && <TableHead className="text-right">{type.flow === "purchase" ? "Reçu" : "Livré"}</TableHead>}
             {p.progress && <TableHead className="text-right">Reste</TableHead>}
             {type.priced && <TableHead className="w-[140px]">Prix unitaire HT</TableHead>}
             {type.calculated && <TableHead className="text-right">Net HT</TableHead>}
@@ -151,11 +196,12 @@ export function DocumentLinesTable(p: Props) {
                   )}
                 </TableRow>
 
-                {type.calculated && (l.components.length > 0 || (editable && l.id)) && (
+                {type.calculated && (l.components.length > 0 || (editable && (l.id || (p.vat && (l.articleId || l.free))))) && (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={columns} className="bg-muted/20 py-2">
                       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-                        {l.components.map((c, i) => (
+                        {editable && p.vat && <LineVat line={l} vat={p.vat} />}
+                        {l.components.map((c, i) => (editable && p.vat?.isVat(c.taxId)) ? null : (
                           <div key={c.id ?? `${c.code}-${i}`} className="flex items-center gap-2">
                             {editable && (
                               <input
@@ -167,6 +213,7 @@ export function DocumentLinesTable(p: Props) {
                             )}
                             <span className={c.state === "disabled" ? "text-muted-foreground line-through" : undefined}>
                               {componentLabel(c, p.taxes)}
+                              {p.vat && !editable && !c.deductible && c.state !== "disabled" ? " (non déductible)" : ""}
                             </span>
                             {c.type !== "tax" && c.method === "percent" && editable ? (
                               <span className="flex items-center gap-1">

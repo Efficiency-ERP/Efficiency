@@ -1,0 +1,281 @@
+// The purchase overview ("Achats"): supplier orders, receipts, returns and invoices grouped
+// into affaires by their links, each with flags telling what is pending. Pure, like
+// process.ts whose flags and helpers it shares.
+import { DOC_TYPES, docHref, docTypeOf, documentNumber } from "@/lib/documents/kinds"
+import { isBilled, isDeliveryInvoiced, type BillingState } from "@/lib/documents/invoicing"
+import {
+  byDate, daysBetween, formatDate, groupByLinks, stillDue, withClosingFlag,
+  type Flag, type FlagAction, type Owner, type ProcessDocument, type ProcessInput, type ProcessLine, type ProcessLink,
+} from "@/lib/documents/process"
+
+export type PurchaseStage = "draft" | "receive" | "invoice" | "pay" | "done" | "lost"
+
+export type PurchaseAffaire = {
+  id: string
+  documents: ProcessDocument[]               // in date order
+  organizationId: string
+  contactName: string
+  orders: ProcessDocument[]
+  receipts: ProcessDocument[]
+  returns: ProcessDocument[]                 // goods and crates sent back
+  invoices: ProcessDocument[]                // invoices (not notes)
+  notes: ProcessDocument[]                   // credit and debit notes
+  links: ProcessLink[]
+  amount: number | null
+  linesToReceive: number                     // order articles not fully received
+  orderLinesTotal: number
+  cancelActions: FlagAction[]
+  flags: Flag[]
+  stage: PurchaseStage
+  owner: Owner | null                        // "client" = the supplier; null once closed
+}
+
+type Context = {
+  stocked: Set<string>
+  returnable: Set<string>
+  today: string
+  byId: Map<string, ProcessDocument>
+  billing: BillingState
+}
+
+const isStock = (d: ProcessDocument, subtype: string) => d.kind === "stock" && d.subtype === subtype
+
+// today: "YYYY-MM-DD", passed in so this stays pure.
+export function groupPurchases(input: ProcessInput, today: string): PurchaseAffaire[] {
+  const { documents, links, stockedArticleIds, returnableArticleIds } = input
+  const byId = new Map(documents.map((d) => [d.id, d]))
+  // A return of the supplier's crates belongs to the supplier's account: it stands alone.
+  const usable = links.filter((l) => byId.has(l.fromId) && byId.has(l.toId) && !isStock(byId.get(l.fromId)!, "returnable_back"))
+  const affaires = [...groupByLinks(documents, usable).values()].map((docs) => {
+    const sorted = [...docs].sort(byDate)
+    const ids = new Set(sorted.map((d) => d.id))
+    const own = usable.filter((l) => ids.has(l.fromId))
+    return buildAffaire(sorted, own, {
+      stocked: stockedArticleIds, returnable: returnableArticleIds, today,
+      byId: new Map(sorted.map((d) => [d.id, d])),
+      billing: {
+        links: own,
+        liveInvoices: new Set(sorted.filter((d) => d.kind === "invoice" && d.subtype === null && d.status !== "cancelled").map((d) => d.id)),
+      },
+    })
+  })
+  // Most recent activity first.
+  const lastDate = (a: PurchaseAffaire) => a.documents[a.documents.length - 1].date
+  return affaires.sort((a, b) => lastDate(b).localeCompare(lastDate(a)))
+}
+
+function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], ctx: Context): PurchaseAffaire {
+  const orders = documents.filter((d) => d.kind === "order")
+  const receipts = documents.filter((d) => isStock(d, "receipt"))
+  const returns = documents.filter((d) => isStock(d, "supplier_return") || isStock(d, "returnable_back"))
+  const invoices = documents.filter((d) => d.kind === "invoice" && d.subtype === null)
+  const notes = documents.filter((d) => d.kind === "invoice" && d.subtype !== null)
+
+  const a: PurchaseAffaire = {
+    id: documents[0].id,
+    documents,
+    organizationId: documents[0].organizationId,
+    contactName: documents.find((d) => d.contactName)?.contactName ?? "",
+    orders, receipts, returns, invoices, notes, links,
+    amount: amountOf({ orders, receipts, invoices, notes }),
+    linesToReceive: 0, orderLinesTotal: 0,
+    cancelActions: [], flags: [], stage: "draft", owner: null,
+  }
+  const progress = orderReceipts(a, ctx)
+  a.linesToReceive = progress.reduce((s, p) => s + p.remaining, 0)
+  a.orderLinesTotal = progress.reduce((s, p) => s + p.total, 0)
+  a.flags = withClosingFlag(FLAG_RULES.flatMap((rule) => rule(a, ctx)), { documents, quotes: [], orders })
+  a.cancelActions = cancelActions(a, ctx)
+  a.stage = stageOf(a)
+  a.owner = a.stage === "done" || a.stage === "lost" ? null : a.flags[0]?.owner ?? null
+  return a
+}
+
+// Issued invoices (with their notes) say what the affaire is worth; before them, the orders,
+// else the receipts; a note without an invoice stands for itself.
+function amountOf(a: Pick<PurchaseAffaire, "orders" | "receipts" | "invoices" | "notes">): number | null {
+  const sum = (docs: ProcessDocument[]) => {
+    const totals = docs.map((d) => d.total).filter((t): t is number => t !== null)
+    return totals.length > 0 ? totals.reduce((s, t) => s + t, 0) : null
+  }
+  const issuedInvoices = a.invoices.filter((d) => d.status === "issued")
+  const noteTotal = a.notes.filter((n) => n.status === "issued")
+    .reduce((s, n) => s + (n.subtype === "credit_note" ? -1 : 1) * (n.total ?? 0), 0)
+  if (issuedInvoices.length > 0) {
+    const invoiced = sum(issuedInvoices)
+    return invoiced === null ? null : invoiced + noteTotal
+  }
+  const liveOrders = a.orders.filter((d) => d.status !== "cancelled")
+  const other = sum(liveOrders.length > 0 ? liveOrders : a.receipts.filter((d) => d.status !== "cancelled"))
+  return other ?? (a.notes.some((n) => n.status === "issued") ? noteTotal : null)
+}
+
+// ---- measures ------------------------------------------------------------------
+
+// Base quantity per article of these lines.
+function quantities(lines: ProcessLine[], keep: (articleId: string) => boolean): Map<string, number> {
+  const result = new Map<string, number>()
+  for (const l of lines) {
+    if (!l.articleId || !keep(l.articleId)) continue
+    result.set(l.articleId, (result.get(l.articleId) ?? 0) + l.baseQuantity)
+  }
+  return result
+}
+
+// How many of the wanted articles the got lines do not cover.
+function shortArticles(wanted: Map<string, number>, got: ProcessDocument[]): number {
+  const done = quantities(got.flatMap((d) => d.lines), (id) => wanted.has(id))
+  return [...wanted].filter(([id, q]) => q - (done.get(id) ?? 0) > 1e-6).length
+}
+
+type OrderReceipt = { order: ProcessDocument; total: number; remaining: number }
+
+// Per issued order: the stocked articles not fully received by its issued receipts.
+function orderReceipts(a: PurchaseAffaire, ctx: Context): OrderReceipt[] {
+  return a.orders.filter((o) => o.status === "issued").map((order) => {
+    const wanted = quantities(order.lines, (id) => ctx.stocked.has(id))
+    const got = a.receipts.filter((r) => r.status === "issued"
+      && a.links.some((l) => l.type === "fulfils" && l.fromId === r.id && l.toId === order.id))
+    return { order, total: wanted.size, remaining: shortArticles(wanted, got) }
+  })
+}
+
+// A receipt whose goods all went back: no invoice is expected for it.
+function fullyReturned(receipt: ProcessDocument, a: PurchaseAffaire, ctx: Context): boolean {
+  const received = quantities(receipt.lines, (id) => !ctx.returnable.has(id))
+  if (received.size === 0) return false
+  const back = a.returns.filter((r) => r.status === "issued" && isStock(r, "supplier_return")
+    && a.links.some((l) => l.type === "derived_from" && l.fromId === r.id && l.toId === receipt.id))
+  return shortArticles(received, back) === 0
+}
+
+// ---- flags -----------------------------------------------------------------------
+// As in process.ts: the first flag of an affaire is its "Prochaine étape".
+
+type FlagRule = (a: PurchaseAffaire, ctx: Context) => Flag[]
+
+const draftRule: FlagRule = (a) =>
+  a.documents.filter((d) => d.status === "draft").map((d) => ({
+    key: "draft" as const,
+    label: "Brouillon à valider",
+    detail: docTypeOf(d).singular,
+    tone: "amber" as const,
+    owner: "us" as const,
+    actions: [
+      { kind: "open" as const, label: "Ouvrir", href: docHref(d) },
+      {
+        kind: "delete_draft" as const, label: "Supprimer le brouillon", documentId: d.id,
+        confirm: "Supprimer ce brouillon ? Cette action est définitive.",
+      },
+    ],
+  }))
+
+const receiveFlag = (n: number, action: FlagAction): Flag => ({
+  key: "receive", label: "À recevoir", detail: `${n} ligne${n > 1 ? "s" : ""}`,
+  tone: "violet", owner: "client", actions: [action],
+})
+
+// Goods awaited: on an issued order, or on an issued invoice that bills no order.
+const receiveRule: FlagRule = (a, ctx) => {
+  const fromOrders = orderReceipts(a, ctx).filter((p) => p.remaining > 0).map((p) => {
+    const draft = a.receipts.find((r) =>
+      r.status === "draft" && a.links.some((l) => l.type === "fulfils" && l.fromId === r.id && l.toId === p.order.id))
+    return receiveFlag(p.remaining, draft
+      ? { kind: "open", label: "Ouvrir la réception", href: docHref(draft) }
+      : { kind: "derive", label: "Réceptionner", sourceId: p.order.id, target: DOC_TYPES.receipt })
+  })
+  const fromInvoices = a.invoices.filter((i) => i.status === "issued").flatMap((invoice) => {
+    const billed = a.links.filter((l) => l.type === "bills" && l.fromId === invoice.id).map((l) => ctx.byId.get(l.toId))
+    if (billed.some((d) => d?.kind === "order")) return []
+    const got = a.receipts.filter((r) => r.status === "issued" && a.links.some((l) =>
+      (l.type === "bills" && l.fromId === invoice.id && l.toId === r.id)
+      || (l.type === "moves_stock_for" && l.fromId === r.id && l.toId === invoice.id)))
+    const n = shortArticles(quantities(invoice.lines, (id) => ctx.stocked.has(id)), got)
+    return n > 0 ? [receiveFlag(n, { kind: "open", label: "Réceptionner", href: docHref(invoice) })] : []
+  })
+  return [...fromOrders, ...fromInvoices]
+}
+
+// The supplier's invoice is expected: goods received that no invoice covers, or an issued
+// order of services only that none bills.
+const invoiceRule: FlagRule = (a, ctx) => {
+  const toInvoice = a.receipts.filter((r) =>
+    r.status === "issued" && !isDeliveryInvoiced(r.id, ctx.billing) && !fullyReturned(r, a, ctx))
+  const unbilled = a.orders.filter((o) => o.status === "issued" && !isBilled(o.id, ctx.billing))
+  const services = unbilled.filter((o) => o.lines.every((l) => !l.articleId || !ctx.stocked.has(l.articleId)))
+  if (toInvoice.length === 0 && services.length === 0) return []
+  // As in sales: a whole order once nothing is left to receive, else what was received.
+  const remaining = new Map(orderReceipts(a, ctx).map((p) => [p.order.id, p.remaining]))
+  const fulfilsOrder = (r: ProcessDocument, o: ProcessDocument) =>
+    a.links.some((l) => l.type === "fulfils" && l.fromId === r.id && l.toId === o.id)
+  const wholeOrders = unbilled.filter((o) => (remaining.get(o.id) ?? 0) === 0 &&
+    (services.includes(o) || toInvoice.some((r) => fulfilsOrder(r, o))))
+  const sourceIds = [
+    ...wholeOrders.map((o) => o.id),
+    ...toInvoice.filter((r) => !wholeOrders.some((o) => fulfilsOrder(r, o))).map((r) => r.id),
+  ]
+  const reasons = [...(toInvoice.length > 0 ? ["reçu"] : []), ...(services.length > 0 ? ["prestations"] : [])]
+  const hasDraftInvoice = a.invoices.some((d) => d.status === "draft")
+  return [{
+    key: "invoice" as const,
+    label: "Facture attendue",
+    detail: reasons.join(", "),
+    tone: "green" as const,
+    owner: "client" as const,
+    actions: hasDraftInvoice ? [] : [{ kind: "invoice" as const, label: "Créer la facture", sourceIds }],
+  }]
+}
+
+// One "À payer" flag per issued invoice with something still due (payments: slice 5).
+const payRule: FlagRule = (a, ctx) =>
+  a.invoices.filter((i) => i.status === "issued" && stillDue(i, a) > 0.0005).map((i) => {
+    const late = i.dueDate !== null && i.dueDate < ctx.today
+    return {
+      key: "pay" as const,
+      label: "À payer",
+      detail: i.dueDate === null ? undefined : late ? `en retard de ${daysBetween(i.dueDate, ctx.today)} j` : `échéance ${formatDate(i.dueDate)}`,
+      tone: late ? "amber" as const : "blue" as const,
+      owner: "us" as const,
+      actions: [{ kind: "open" as const, label: "Voir la facture", href: docHref(i) }],
+    }
+  })
+
+const FLAG_RULES: FlagRule[] = [draftRule, receiveRule, invoiceRule, payRule]
+
+// An order without a receipt, receipts no invoice covers, invoices without notes.
+function cancelActions(a: PurchaseAffaire, ctx: Context): FlagAction[] {
+  const actions: FlagAction[] = []
+  for (const o of a.orders.filter((x) => x.status === "issued")) {
+    const received = a.receipts.some((r) => r.status === "issued"
+      && a.links.some((l) => l.type === "fulfils" && l.fromId === r.id && l.toId === o.id))
+    if (received || isBilled(o.id, ctx.billing)) continue
+    actions.push({ kind: "cancel", label: "Annuler la commande", documentId: o.id, confirm: `Annuler la commande ${documentNumber(o)} ?` })
+  }
+  for (const r of a.receipts.filter((x) => x.status === "issued" && !isDeliveryInvoiced(x.id, ctx.billing))) {
+    actions.push({
+      kind: "cancel", label: `Annuler la réception ${documentNumber(r)}`, documentId: r.id,
+      confirm: `Annuler la réception ${documentNumber(r)} ? Le stock sera remis comme avant par des mouvements inverses, à la date du jour.`,
+    })
+  }
+  for (const i of a.invoices.filter((x) => x.status === "issued")) {
+    const hasNote = a.links.some((l) => l.type === "corrects" && l.toId === i.id && a.notes.some((n) => n.id === l.fromId && n.status !== "cancelled"))
+    if (hasNote) continue
+    actions.push({
+      kind: "cancel", label: `Annuler la facture ${documentNumber(i)}`, documentId: i.id,
+      confirm: `Annuler la facture ${documentNumber(i)} ? Les marchandises restent en stock et les réceptions pourront être facturées à nouveau.`,
+    })
+  }
+  return actions
+}
+
+function stageOf(a: Pick<PurchaseAffaire, "documents" | "flags">): PurchaseStage {
+  const has = (key: Flag["key"]) => a.flags.some((f) => f.key === key)
+  if (has("lost") || has("cancelled")) return "lost"
+  if (has("done")) return "done"
+  if (!a.documents.some((d) => d.status === "issued")) return "draft"
+  if (has("receive")) return "receive"
+  if (has("invoice")) return "invoice"
+  if (has("pay")) return "pay"
+  if (has("draft")) return "draft"
+  return "done"
+}

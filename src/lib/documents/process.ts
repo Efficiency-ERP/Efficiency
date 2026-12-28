@@ -4,14 +4,16 @@
 import { DOC_TYPES, docHref, docTypeOf, documentNumber, type DocType } from "@/lib/documents/kinds"
 import { isBilled, isDeliveryInvoiced, type BillingState } from "@/lib/documents/invoicing"
 
-export type ProcessLine = { articleId: string | null; packagingId: string | null; quantity: number }
+export type ProcessLine = { articleId: string | null; packagingId: string | null; quantity: number; baseQuantity: number }
 
 export type ProcessDocument = {
   id: string
   kind: string
   subtype: string | null
+  flow: string
   status: string
   number: string | null
+  externalNumber: string | null              // the other side's own number
   date: string
   createdAt: string
   organizationId: string
@@ -28,8 +30,10 @@ export type ProcessLink = { fromId: string; toId: string; type: string }
 
 export type FlagKey =
   | "draft" | "awaiting_client" | "deliver" | "confirm_delivery" | "crates" | "invoice" | "collect" | "done" | "cancelled" | "lost"
+  | "receive" | "pay"                        // purchases (see purchase-process.ts)
 
-// Who has to move: "us" (our move) or "client" (we are waiting on the customer).
+// Who has to move: "us" (our move) or "client" (we are waiting on the other side: the
+// customer, or the supplier on a purchase).
 export type Owner = "us" | "client"
 
 // Where an affaire stands in the sales pipeline (see stageOf).
@@ -105,7 +109,7 @@ export type ProcessInput = {
 
 const lineKey = (articleId: string, packagingId: string | null) => `${articleId}|${packagingId ?? ""}`
 
-const byDate = (a: ProcessDocument, b: ProcessDocument) =>
+export const byDate = (a: ProcessDocument, b: ProcessDocument) =>
   a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)
 
 const isSubtype = (d: ProcessDocument, subtype: string) => d.kind === "stock" && d.subtype === subtype
@@ -182,29 +186,34 @@ function crateAccounts(documents: ProcessDocument[], returnable: Set<string>): C
 
 // ---- grouping ----------------------------------------------------------------
 
-// today: "YYYY-MM-DD", passed in so this stays pure.
-export function groupAffaires(input: ProcessInput, today: string): Affaire[] {
-  const { documents, links, returnableArticleIds, stockedArticleIds } = input
-  const byId = new Map(documents.map((d) => [d.id, d]))
+// Documents joined by links, directly or not, under one key.
+export function groupByLinks(documents: ProcessDocument[], links: ProcessLink[]): Map<string, ProcessDocument[]> {
   const parent = new Map<string, string>()
+  for (const l of links) for (const id of [l.fromId, l.toId]) parent.set(id, id)
+  for (const d of documents) parent.set(d.id, d.id)
   const find = (x: string): string => {
     let root = x
     while (parent.get(root) !== root) root = parent.get(root) as string
     parent.set(x, root)
     return root
   }
-  for (const d of documents) parent.set(d.id, d.id)
-  // Returns of crates belong to the customer's account, not to one affaire: their links do not group.
-  const usable = links.filter((l) => byId.has(l.fromId) && byId.has(l.toId) && !isSubtype(byId.get(l.fromId)!, "returnable_back"))
-  for (const l of usable) parent.set(find(l.fromId), find(l.toId))
-
-  const crates = crateAccounts(documents, returnableArticleIds)
+  for (const l of links) parent.set(find(l.fromId), find(l.toId))
   const groups = new Map<string, ProcessDocument[]>()
   for (const d of documents) {
-    if (isSubtype(d, "returnable_back")) continue
     const root = find(d.id)
     groups.set(root, [...(groups.get(root) ?? []), d])
   }
+  return groups
+}
+
+// today: "YYYY-MM-DD", passed in so this stays pure.
+export function groupAffaires(input: ProcessInput, today: string): Affaire[] {
+  const { documents, links, returnableArticleIds, stockedArticleIds } = input
+  const byId = new Map(documents.map((d) => [d.id, d]))
+  // Returns of crates belong to the customer's account, not to one affaire: their links do not group.
+  const usable = links.filter((l) => byId.has(l.fromId) && byId.has(l.toId) && !isSubtype(byId.get(l.fromId)!, "returnable_back"))
+  const crates = crateAccounts(documents, returnableArticleIds)
+  const groups = groupByLinks(documents.filter((d) => !isSubtype(d, "returnable_back")), usable)
   const groupOfDelivery = new Map<string, string>()
   for (const [root, docs] of groups) for (const d of docs) groupOfDelivery.set(d.id, root)
 
@@ -348,7 +357,7 @@ function cancelActions(a: Affaire): FlagAction[] {
 // has no action) and the other actions of the affaire, for the split button's menu.
 export type ActionItem = { action: FlagAction; flag: Flag | null }
 
-export function affaireActions(a: Affaire): { primary: ActionItem | null; others: ActionItem[] } {
+export function affaireActions(a: Pick<Affaire, "flags" | "cancelActions">): { primary: ActionItem | null; others: ActionItem[] } {
   const all: ActionItem[] = [
     ...a.flags.flatMap((flag) => flag.actions.map((action) => ({ action, flag }))),
     ...a.cancelActions.map((action) => ({ action, flag: null })),
@@ -431,7 +440,7 @@ const draftRule: FlagRule = (a) =>
   }))
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const daysBetween = (from: string, to: string) =>
+export const daysBetween = (from: string, to: string) =>
   Math.max(0, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS))
 
 // An issued quote with no live order: we wait for the customer.
@@ -555,10 +564,10 @@ const invoiceRule: FlagRule = (a, ctx) => {
   }]
 }
 
-const formatDate = (iso: string) => iso.split("-").reverse().join("/")
+export const formatDate = (iso: string) => iso.split("-").reverse().join("/")
 
 // What an issued invoice still asks of the customer: its total plus debit notes minus credit notes.
-function stillDue(invoice: ProcessDocument, a: Affaire): number {
+export function stillDue(invoice: ProcessDocument, a: Pick<Affaire, "links" | "notes">): number {
   let due = invoice.total ?? 0
   for (const l of a.links) {
     if (l.type !== "corrects" || l.toId !== invoice.id) continue

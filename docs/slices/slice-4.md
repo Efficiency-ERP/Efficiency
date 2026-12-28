@@ -8,7 +8,7 @@ Source: V1 model, Review tab "Purchases journey", Schema tab "Documents", worked
 
 - **Documents** (same tables as sales, `flow = 'purchase'`): supplier order, goods receipt, supplier return,
   supplier invoice, supplier credit note, supplier debit note.
-- **Screens:** Achats back in the menu, with tabs Vue d'ensemble, Commandes, Réceptions, Retours, Factures.
+- **Screens:** Achats back in the menu, with tabs Vue d'ensemble, Commandes, Réceptions, Factures, Retours, Consignations.
   The old `purchasing` and `orders` screens are replaced.
 - **Achats pipeline:** Brouillons, À recevoir, Facture attendue, À payer (until payments, slice 5), Terminé, Annulés.
 
@@ -85,5 +85,11 @@ fixed assets; accounting entries.
 
 ## Sales screens touched
 
-Sales lists and the Ventes pipeline load documents by type only. They must also filter on `flow`, or supplier orders
-and invoices would appear among the customers'.
+Sales lists, the Ventes pipeline and the invoice picker filter on `flow`, so supplier documents never appear among the
+customers'. Sales Consignations leaves out the crates we owe to suppliers.
+
+## Known limits
+
+- The order screen counts what is received per article and packaging, the overview per base unit. They can differ when
+  goods arrive in another packaging than ordered.
+- On an order with goods and services invoiced receipt by receipt, the services left to invoice are not flagged.

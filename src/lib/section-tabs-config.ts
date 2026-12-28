@@ -11,7 +11,12 @@ export const SALES_TABS: SectionTab[] = [
 ]
 
 export const PURCHASING_TABS: SectionTab[] = [
+  { label: "Vue d'ensemble", href: "/dashboard/purchasing" },
   { label: "Commandes", href: "/dashboard/orders" },
+  { label: "Réceptions", href: "/dashboard/receipts" },
+  { label: "Factures", href: "/dashboard/supplier-invoices" },
+  { label: "Retours", href: "/dashboard/supplier-returns" },
+  { label: "Consignations", href: "/dashboard/supplier-returnables" },
 ]
 
 export const ARTICLES_TABS: SectionTab[] = [

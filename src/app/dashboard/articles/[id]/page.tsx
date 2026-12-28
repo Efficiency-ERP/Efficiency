@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { ArticlePackagingCard } from "@/components/article-packaging-card"
 import { ArticleStockCard } from "@/components/article-stock-card"
 import { ArticlePricesCard } from "@/components/article-prices-card"
+import { ArticleSuppliersCard } from "@/components/article-suppliers-card"
 import { frLabel, organizationName } from "@/lib/labels"
 import { getDefaultPrices } from "@/lib/supabase/articles"
 import { ACCOUNT_SLOTS, effectiveAccount } from "@/components/article-form"
@@ -131,6 +132,7 @@ export default function ArticleSummaryPage({ params }: { params: Promise<{ id: s
       <ArticleStockCard article={article} />
       <ArticlePricesCard article={article} />
       <ArticlePackagingCard article={article} editable={false} />
+      <ArticleSuppliersCard key={article.id} article={article} />
     </div>
   )
 }

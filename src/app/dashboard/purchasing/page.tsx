@@ -1,8 +1,6 @@
-// @ts-nocheck -- legacy screen, not yet on the V1 tables (see src/lib/v1-scope.ts)
-import { redirect } from "next/navigation"
+import { PurchasesOverview } from "@/components/purchases-overview"
 
-// The sidebar links here; the section itself has no content of its own —
-// it lands on its first tab (Orders), same as clicking that tab directly.
-export default function PurchasingSectionPage() {
-  redirect("/dashboard/orders")
+// "Achats": the process overview, first tab of the purchasing section.
+export default function PurchasingPage() {
+  return <PurchasesOverview />
 }
