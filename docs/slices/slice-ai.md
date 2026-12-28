@@ -1,6 +1,6 @@
 # AI reading of documents (between slices 4 and 5)
 
-**Status: DESIGN, waiting for approval (28 Dec 2026).** Nothing built, no SQL applied.
+**Status: design approved 28 Dec 2026.** SQL to be shown before it is applied.
 Source: V1 model, Review tab "Purchases journey", Schema tab "attachments", "supplier_article_refs", "documents".
 
 ## Principle
@@ -99,20 +99,20 @@ real documents show misread numbers.
 - Sources: official `openai` package 7.82.1 (types), OpenAI's guide and price pages through search. The size limits for
   PDFs and images are still to be read in the guide (site blocked from the build environment).
 
-## Usage and quota (proposal, to approve)
+## Usage and quota (approved 28 Dec)
 
 - **One credit = one page read.** Matching and deciding are included. Not counted: a failed reading, the first "Relire",
   a file attached without reading, anything typed by hand.
 - **Counted per account (tenant)**, shared by its companies and users, reset each month.
 - **Table `ai_readings`**, one row per attempt: account, company, user, document, pages, model, tokens, status. Written by
   the server only. It gives the credits used and the real cost.
-- **`tenants.ai_pages_per_month`**: the included pages, empty = no limit. Changed by us, not by the user.
-- The server checks what is left before calling OpenAI, so two uploads at once cannot both take the last credit.
-- Warning at 80 %. At 100 %, reading stops until next month or an extra pack; typing and attaching files always work.
+- **The limit per account is added with the plans**, not now: the pilot only counts, and an unused column is not created.
+- Once there is a limit, the server checks what is left before calling OpenAI, so two uploads at once cannot both take the last credit.
+- Then: warning at 80 %. At 100 %, reading stops until next month or an extra pack; typing and attaching files always work.
 - During the pilot: count only, no limit. The quotas are set from the measured pages and cost.
 - Subscriptions, payment of plans and packs are not part of this slice.
 
-## Database (one new migration, SQL to be shown first)
+## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (tested locally, NOT applied)
 
 - `attachments`: company, document (empty while in "À classer"), path, name, type, size, SHA-256; private bucket; access follows the company.
   DEVIATION: a direct link to the document instead of `target_type` / `target_id`, so the database checks it.
@@ -120,9 +120,11 @@ real documents show misread numbers.
 - `documents.origin` (`manual`, `ai`).
 - `ai_readings` also keeps what was read and the decisions with their probabilities. DEVIATION: not in
   `documents.ai_extraction`, because a file can be read without becoming a document.
-- `supplier_article_refs`: `normalized_label`, and several wordings allowed for one article.
+- `document_lines.printed_code` and `printed_label`: what the paper says, shown beside the chosen article.
+- `supplier_article_refs`: `normalized_label`, and several codes and wordings for one article. Learned by the database when a
+  supplier's document is validated.
   DEVIATION: no `ambiguous`, `times_confirmed`, `last_seen_at`. The latest confirmed choice wins and the user always checks.
-- A file is deleted with its draft. Once the document is issued, it can no longer be deleted.
+- Deleting a draft sends its file back to "À classer". Once the document is issued, its file can no longer be deleted.
 
 ## To settle
 
