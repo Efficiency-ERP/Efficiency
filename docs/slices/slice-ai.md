@@ -78,6 +78,19 @@ The probability covers the choice, not the reading: a misread quantity is caught
 - Sources: official `openai` package 7.82.1 (types), OpenAI's guide and price pages through search. The size limits for
   PDFs and images are still to be read in the guide (site blocked from the build environment).
 
+## Usage and quota (proposal, to approve)
+
+- **One credit = one page read.** Matching and deciding are included. Not counted: a failed reading, the first "Relire",
+  a file attached without reading, anything typed by hand.
+- **Counted per account (tenant)**, shared by its companies and users, reset each month.
+- **Table `ai_readings`**, one row per attempt: account, company, user, document, pages, model, tokens, status. Written by
+  the server only. It gives the credits used and the real cost.
+- **`tenants.ai_pages_per_month`**: the included pages, empty = no limit. Changed by us, not by the user.
+- The server checks what is left before calling OpenAI, so two uploads at once cannot both take the last credit.
+- Warning at 80 %. At 100 %, reading stops until next month or an extra pack; typing and attaching files always work.
+- During the pilot: count only, no limit. The quotas are set from the measured pages and cost.
+- Subscriptions, payment of plans and packs are not part of this slice.
+
 ## Database (one new migration, SQL to be shown first)
 
 - `attachments`: company, document, path, name, type, size, SHA-256; private bucket; access follows the company.
