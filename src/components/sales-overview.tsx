@@ -142,11 +142,13 @@ export function SalesOverview() {
 }
 
 function DeliveryCell({ a }: { a: Affaire }) {
-  if (a.deliveries.length === 0) return <span className="text-muted-foreground">-</span>
+  if (a.deliveries.length === 0 && !a.closed) return <span className="text-muted-foreground">-</span>
   return (
     <div className="space-y-1">
       {a.orderLinesTotal > 0 && (
-        <div>{a.orderLinesTotal - a.linesToDeliver} / {a.orderLinesTotal} livrés</div>
+        <div>
+          {a.orderLinesTotal - a.linesToDeliver - a.linesDropped} / {a.orderLinesTotal} livrés{a.closed && " · clôturée"}
+        </div>
       )}
       <div className="text-xs text-muted-foreground">
         {a.deliveries.map((d, i) => (

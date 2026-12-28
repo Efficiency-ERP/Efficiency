@@ -7,6 +7,7 @@ import type { ColumnDef } from "@tanstack/react-table"
 import { DataTable } from "@/components/data-table"
 import { SectionTabs } from "@/components/section-tabs"
 import { StatusBadge } from "@/components/document-cards"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useOrganizationSelection } from "@/contexts/organization-context"
@@ -74,7 +75,13 @@ export function DocumentList({ title, types, creatable = types }: { title: strin
       header: "Société",
       cell: ({ row }) => organizationName(organizations.find((o) => o.id === row.original.organization_id)),
     } as ColumnDef<ListedDocument>] : []),
-    { id: "status", header: "Statut", cell: ({ row }) => <StatusBadge doc={row.original} /> },
+    {
+      id: "status",
+      header: "Statut",
+      cell: ({ row }) => row.original.status === "issued" && row.original.closed_at
+        ? <Badge variant="secondary">Clôturée</Badge>
+        : <StatusBadge doc={row.original} />,
+    },
     ...(calculated ? [{
       id: "total",
       header: "Total TTC",

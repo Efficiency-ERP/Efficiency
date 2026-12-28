@@ -46,6 +46,10 @@ function documentErrorMessage(message: string | undefined): string | null {
   if (m.includes("this document is invoiced")) return "Ce document est facturé : corrigez la facture par un avoir"
   if (m.includes("a draft invoice includes this document")) return "Une facture brouillon contient ce document : supprimez-la d'abord"
   // slice 4: purchases
+  if (m.includes("only an issued order can be closed or reopened")) return "Seule une commande émise peut être clôturée ou rouverte"
+  if (m.includes("issue or delete the draft made from this order first")) return "Validez ou supprimez d'abord le brouillon créé depuis cette commande"
+  if (m.includes("nothing was delivered on this order")) return "Rien n'a été livré ni reçu sur cette commande : annulez-la"
+  if (m.includes("this order is closed")) return "Cette commande est clôturée : rouvrez-la d'abord"
   const supplierNumber = m.match(/this supplier number is already recorded as (\S+)/)
   if (supplierNumber) return `Ce numéro de facture fournisseur est déjà enregistré : ${supplierNumber[1]}`
   if (m.includes("cancel the receipts of this order first")) return "Annulez d'abord les réceptions de cette commande"

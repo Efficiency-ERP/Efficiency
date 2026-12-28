@@ -40,6 +40,7 @@ type Props = {
   taxes: Tax[]
   warnings: Record<string, LineWarning[]>
   progress?: Record<string, LineQuantities | null>      // issued orders: ordered / delivered or received / remaining
+  closed?: boolean                                      // closed order: the rest is no longer due
   vat?: LineVatProps                                    // purchases: the VAT of each line is chosen
   onArticle: (key: string, articleId: string) => void
   onPackaging: (key: string, packagingId: string | null) => void
@@ -177,7 +178,13 @@ export function DocumentLinesTable(p: Props) {
                     )}
                   </TableCell>
                   {p.progress && <TableCell className="text-right">{q ? q.delivered : "-"}</TableCell>}
-                  {p.progress && <TableCell className="text-right">{q ? q.remaining : "-"}</TableCell>}
+                  {p.progress && (
+                    <TableCell className="text-right">
+                      {!q ? "-" : p.closed && q.remaining > 0
+                        ? <span className="text-muted-foreground line-through" title="Commande clôturée">{q.remaining}</span>
+                        : q.remaining}
+                    </TableCell>
+                  )}
                   {type.priced && (
                     <TableCell>
                       {editable ? (

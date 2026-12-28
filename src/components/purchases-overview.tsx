@@ -135,11 +135,13 @@ export function PurchasesOverview() {
 // What is received of the order, then the receipts and returns.
 function ReceiptCell({ a }: { a: PurchaseAffaire }) {
   const docs = [...a.receipts, ...a.returns]
-  if (docs.length === 0) return <span className="text-muted-foreground">-</span>
+  if (docs.length === 0 && !a.closed) return <span className="text-muted-foreground">-</span>
   return (
     <div className="space-y-1">
       {a.orderLinesTotal > 0 && (
-        <div>{a.orderLinesTotal - a.linesToReceive} / {a.orderLinesTotal} reçus</div>
+        <div>
+          {a.orderLinesTotal - a.linesToReceive - a.linesDropped} / {a.orderLinesTotal} reçus{a.closed && " · clôturée"}
+        </div>
       )}
       <div className="text-xs text-muted-foreground">
         {docs.map((d, i) => (

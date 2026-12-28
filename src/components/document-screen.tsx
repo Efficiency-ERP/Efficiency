@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -27,6 +28,7 @@ import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
 import { DOC_TYPES, docHref, docTypeOf, documentNumber, parseNumber, type DocType } from "@/lib/documents/kinds"
 import { isDeliveryInvoiced } from "@/lib/documents/invoicing"
+import { CLOSE_ORDER_CONFIRM } from "@/lib/documents/process"
 import {
   baseQuantity, emptyLine, lineError, linesFromFull, numText, syncCrates, toDraftLines, type LineState,
 } from "@/lib/documents/draft"
@@ -38,9 +40,9 @@ import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
 import { getContactTerms } from "@/lib/supabase/contacts"
 import {
-  cancelDocument, createCreditNote, createDebitNote, createInvoice, deleteDraft, deliveredKey, deriveDocument,
+  cancelDocument, closeOrder, createCreditNote, createDebitNote, createInvoice, deleteDraft, deliveredKey, deriveDocument,
   getAllPackagings, getBillingState, getCatalogue, getDefaultPurchasePrice, getDefaultUnitPrice, getDeliveredQuantities,
-  getDocument, getInvoiceBalance, getInvoiceReceipts, getLinkedDocuments, getStockBalances, getStockedArticleIds,
+  getDocument, getInvoiceBalance, getInvoiceReceipts, getLinkedDocuments, getOverInvoicedInvoice, getStockBalances, getStockedArticleIds,
   issueAndReceiveInvoice, issueCreditNote, issueDocument, issueInvoice, receiveInvoice, saveDelivery, saveDraft,
   type FullDocument, type InvoiceBalance, type InvoiceReceipts, type LinkedDocument,
 } from "@/lib/supabase/documents"
@@ -54,6 +56,7 @@ type Loaded = {
   balance: InvoiceBalance | null       // the invoice of an issued invoice, or the one a credit note draft corrects
   deliveryInvoiced: boolean            // an issued delivery note or receipt that an invoice already covers
   receipts: InvoiceReceipts | null     // supplier invoice: what has been received for it
+  overInvoiced: string | null          // closed order: the invoice charging more than was delivered
   failure: Failure | null              // shown once after a reload
   version: number
 }
@@ -77,7 +80,7 @@ export function DocumentScreen({ type, id, initial }: {
       if (!id) {
         setLoaded({
           full: null, links: [], packagings, delivered: null, balance: null, deliveryInvoiced: false,
-          receipts: null, failure: null, version: 0,
+          receipts: null, overInvoiced: null, failure: null, version: 0,
         })
         return
       }
@@ -88,7 +91,7 @@ export function DocumentScreen({ type, id, initial }: {
       const links = await getLinkedDocuments(id)
       const corrected = links.find((l) => l.type === "corrects" && l.relation === "source")
       const supplierInvoice = doc.kind === "invoice" && doc.subtype === null && doc.flow === "purchase"
-      const [delivered, balance, billing, receipts] = await Promise.all([
+      const [delivered, balance, billing, receipts, overInvoiced] = await Promise.all([
         doc.kind === "order" && issued ? getDeliveredQuantities(id) : Promise.resolve(null),
         doc.kind === "invoice" && doc.subtype === null && issued ? getInvoiceBalance(id)
           : doc.subtype === "credit_note" && doc.status === "draft" && corrected ? getInvoiceBalance(corrected.id)
@@ -96,9 +99,10 @@ export function DocumentScreen({ type, id, initial }: {
         doc.kind === "stock" && (doc.subtype === "delivery" || doc.subtype === "receipt") && issued
           ? getBillingState() : Promise.resolve(null),
         supplierInvoice && doc.status !== "cancelled" ? getInvoiceReceipts(id) : Promise.resolve(null),
+        doc.kind === "order" && issued && doc.closed_at ? getOverInvoicedInvoice(id) : Promise.resolve(null),
       ])
       setLoaded((prev) => ({
-        full, links, packagings, delivered, balance, receipts, failure,
+        full, links, packagings, delivered, balance, receipts, overInvoiced, failure,
         deliveryInvoiced: billing ? isDeliveryInvoiced(id, billing) : false,
         version: (prev?.version ?? 0) + 1,
       }))
@@ -154,7 +158,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
   reload: (failure?: Failure | null) => Promise<void>
 }) {
   const router = useRouter()
-  const { full, links, packagings, delivered, balance, deliveryInvoiced, receipts } = loaded
+  const { full, links, packagings, delivered, balance, deliveryInvoiced, receipts, overInvoiced } = loaded
   const { organizations, roles } = useUser()
   const { selectedOrgId } = useOrganizationSelection()
   const { contacts } = useContactsStore()
@@ -162,6 +166,8 @@ function DocumentForm({ type, loaded, initial, reload }: {
 
   const doc = full?.doc ?? null
   const editable = !doc || doc.status === "draft"
+  const isOrder = doc?.status === "issued" && doc.kind === "order"
+  const closed = isOrder && !!doc.closed_at
   const writable = useMemo(() => organizations.filter((o) => roles[o.id] === "admin" || roles[o.id] === "member"), [organizations, roles])
 
   const [orgId, setOrgId] = useState<string>(() => {
@@ -279,7 +285,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
   // credit notes need to know them to offer "deliver" / "back in stock".
   const isStockDoc = type.kind === "stock"
   const needsStocked = isStockDoc || isPurchaseInvoice || (editable && (isInvoice || type.key === "credit_note"))
-    || (type.key === "purchase_order" && doc?.status === "issued")
+    || isOrder
   useEffect(() => {
     if (!needsStocked) return
     let cancelled = false
@@ -496,6 +502,12 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const nothingToDeliver = progress !== undefined &&
     Object.values(progress).every((q) => q === null || q.remaining === 0)
 
+  // An order can be closed when goods remain and something was delivered, received or invoiced.
+  const goodsRemain = progress !== undefined && stockedIds !== null && lines.some((l) =>
+    l.articleId !== null && stockedIds.has(l.articleId) && (progress[l.key]?.remaining ?? 0) > 0)
+  const canClose = isOrder && !closed && goodsRemain && links.some((l) =>
+    l.relation === "next" && (l.type === "fulfils" || l.type === "bills") && l.status === "issued")
+
   // ---- actions -------------------------------------------------------------
 
   const run = async (action: () => Promise<void>) => {
@@ -666,6 +678,12 @@ function DocumentForm({ type, loaded, initial, reload }: {
     await reload()
   })
 
+  const onClose = (close: boolean) => run(async () => {
+    if (!doc || (close && !confirm(CLOSE_ORDER_CONFIRM))) return
+    await closeOrder(doc.id, close)
+    await reload()
+  })
+
   const onDerive = (target: DocType) => run(async () => {
     if (!doc) return
     const newId = await deriveDocument(doc.id, target)
@@ -713,7 +731,12 @@ function DocumentForm({ type, loaded, initial, reload }: {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-2">
           <h1 className="text-2xl font-bold">{title}</h1>
-          {doc && <StatusBadge doc={doc} />}
+          {doc && (
+            <div className="flex gap-2">
+              <StatusBadge doc={doc} />
+              {closed && <Badge variant="secondary">Clôturée</Badge>}
+            </div>
+          )}
           {isNote && corrected && (
             <p className="text-sm">
               Corrige la facture{" "}
@@ -752,7 +775,13 @@ function DocumentForm({ type, loaded, initial, reload }: {
             </>
           )}
           {doc?.status === "issued" && type.key === "order" && (
-            <Button onClick={() => onDerive(DOC_TYPES.delivery)} disabled={busy || nothingToDeliver}>Créer un bon de livraison</Button>
+            <Button
+              onClick={() => onDerive(DOC_TYPES.delivery)}
+              disabled={busy || closed || nothingToDeliver}
+              title={closed ? "Commande clôturée" : undefined}
+            >
+              Créer un bon de livraison
+            </Button>
           )}
           {doc?.status === "issued" && type.key === "order" && (
             <Button variant="outline" onClick={onInvoice} disabled={busy}>Créer la facture</Button>
@@ -773,7 +802,13 @@ function DocumentForm({ type, loaded, initial, reload }: {
           )}
           {doc?.status === "issued" && type.key === "purchase_order" && (
             <>
-              <Button onClick={() => onDerive(DOC_TYPES.receipt)} disabled={busy || nothingToDeliver}>Réceptionner</Button>
+              <Button
+                onClick={() => onDerive(DOC_TYPES.receipt)}
+                disabled={busy || closed || nothingToDeliver}
+                title={closed ? "Commande clôturée" : undefined}
+              >
+                Réceptionner
+              </Button>
               <Button variant="outline" onClick={onInvoice} disabled={busy}>Créer la facture</Button>
             </>
           )}
@@ -800,6 +835,12 @@ function DocumentForm({ type, loaded, initial, reload }: {
               <Button variant="outline" onClick={() => onNote("debit_note", createDebitNote)} disabled={busy}>Créer une note de débit</Button>
             </>
           )}
+          {canClose && (
+            <Button variant="outline" onClick={() => onClose(true)} disabled={busy}>Clôturer la commande</Button>
+          )}
+          {closed && (
+            <Button variant="outline" onClick={() => onClose(false)} disabled={busy}>Rouvrir la commande</Button>
+          )}
           {doc?.status === "issued" && (type.kind !== "invoice" || purchase) && (
             <Button variant="outline" onClick={() => onCancel()} disabled={busy}>Annuler</Button>
           )}
@@ -821,6 +862,14 @@ function DocumentForm({ type, loaded, initial, reload }: {
         </div>
       )}
       {message && <div className="rounded-md bg-green-50 p-3 text-sm text-green-700">{message}</div>}
+      {overInvoiced && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+          <span>Facturé plus que {purchase ? "reçu" : "livré"} : créez un avoir pour la différence</span>
+          <Button asChild size="sm" variant="outline">
+            <Link href={docHref({ id: overInvoiced, kind: "invoice", subtype: null, flow: type.flow })}>Voir la facture</Link>
+          </Button>
+        </div>
+      )}
 
       {terms?.status === "watch" && contact && (
         <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
@@ -983,6 +1032,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
             taxes={taxes}
             warnings={warnings}
             progress={progress}
+            closed={closed}
             vat={vat}
             onArticle={onArticle}
             onPackaging={onPackaging}

@@ -5,6 +5,7 @@ import type {
 } from "@/types/database"
 import type { DocType } from "@/lib/documents/kinds"
 import type { BillingState } from "@/lib/documents/invoicing"
+import { overInvoicedInvoice, type GoodsLine } from "@/lib/documents/over-invoicing"
 import type { ProcessDocument, ProcessInput } from "@/lib/documents/process"
 
 // Sales and purchase documents. The database
@@ -112,7 +113,7 @@ async function loadProcess(flow: "sale" | "purchase"): Promise<ProcessInput> {
   const supabase = createClient()
   const [docs, links, articles] = await Promise.all([
     supabase.from("documents")
-      .select(`id, kind, subtype, flow, status, number, external_number, date, created_at, organization_id, contact_id,
+      .select(`id, kind, subtype, flow, status, number, external_number, date, created_at, closed_at, organization_id, contact_id,
         contact:contacts(display_name, legal_name), financials:document_financials(total, due_date),
         delivery:document_deliveries(delivered_at),
         lines:document_lines(article_id, packaging_id, quantity, base_quantity)`)
@@ -128,7 +129,7 @@ async function loadProcess(flow: "sale" | "purchase"): Promise<ProcessInput> {
   type Fin = { total: number | null; due_date: string | null }
   type Row = {
     id: string; kind: string; subtype: string | null; flow: string; status: string; number: string | null; external_number: string | null
-    date: string; created_at: string; organization_id: string; contact_id: string | null
+    date: string; created_at: string; closed_at: string | null; organization_id: string; contact_id: string | null
     contact: { display_name: string; legal_name: string } | null
     financials: Fin | Fin[] | null
     delivery: { delivered_at: string | null } | { delivered_at: string | null }[] | null
@@ -150,6 +151,7 @@ async function loadProcess(flow: "sale" | "purchase"): Promise<ProcessInput> {
         deliveredAt: delivery?.delivered_at ?? null,
         dueDate: fin?.due_date ?? null,
         externalNumber: d.external_number,
+        closed: d.status === "issued" && d.closed_at !== null,
         lines: (d.lines || []).map((l) => ({
           articleId: l.article_id, packagingId: l.packaging_id, quantity: Number(l.quantity), baseQuantity: Number(l.base_quantity),
         })),
@@ -199,6 +201,53 @@ export async function getDeliveredQuantities(orderId: string): Promise<Map<strin
     }
   }
   return delivered
+}
+
+// For a closed order: the invoice that charges more goods than were delivered or
+// received, or null. See lib/documents/over-invoicing.
+export async function getOverInvoicedInvoice(orderId: string): Promise<string | null> {
+  const supabase = createClient()
+  const doc = "id, kind, subtype, status, lines:document_lines(article_id, base_quantity)"
+  type Doc = {
+    id: string; kind: string; subtype: string | null; status: string
+    lines: { article_id: string | null; base_quantity: number }[]
+  }
+  const goods = (d: Doc): GoodsLine[] =>
+    d.lines.map((l) => ({ articleId: l.article_id, baseQuantity: Number(l.base_quantity) }))
+  // The issued documents linked to these ones by this type, each once.
+  const linkedTo = async (ids: string[], type: string) => {
+    const { data, error } = await supabase.from("document_links")
+      .select(`other:documents!document_links_from_document_id_fkey(${doc})`)
+      .in("to_document_id", ids).eq("type", type)
+    if (error) throw error
+    const docs = ((data || []) as unknown as { other: Doc | null }[])
+      .flatMap((r) => (r.other && r.other.status === "issued" ? [r.other] : []))
+    return [...new Map(docs.map((d) => [d.id, d])).values()]
+  }
+
+  const moves = await linkedTo([orderId], "fulfils")
+  const invoices = (await linkedTo([orderId, ...moves.map((m) => m.id)], "bills"))
+    .filter((d) => d.kind === "invoice" && d.subtype === null)
+  if (invoices.length === 0) return null
+  const ids = invoices.map((i) => i.id)
+  const [sources, notes, stocked] = await Promise.all([
+    supabase.from("document_links").select("from_document_id, to_document_id")
+      .in("from_document_id", ids).in("type", ["bills", "derived_from"]),
+    linkedTo(ids, "corrects"),
+    getStockedArticleIds(),
+  ])
+  if (sources.error) throw sources.error
+  return overInvoicedInvoice({
+    orderId,
+    moves: moves.map((m) => ({ id: m.id, lines: goods(m) })),
+    invoices: invoices.map((i) => ({
+      id: i.id,
+      sources: (sources.data || []).filter((l) => l.from_document_id === i.id).map((l) => l.to_document_id),
+      lines: goods(i),
+    })),
+    credits: notes.filter((n) => n.subtype === "credit_note").map((n) => ({ lines: goods(n) })),
+    stocked,
+  })
 }
 
 // ---- Invoicing ---------------------------------------------------------------
@@ -384,6 +433,12 @@ export async function issueDocument(id: string): Promise<string> {
 
 export async function cancelDocument(id: string): Promise<void> {
   const { error } = await createClient().rpc("cancel_document", { p_document: id })
+  if (error) throw error
+}
+
+// Stop waiting for the rest of an order, or wait for it again.
+export async function closeOrder(id: string, closed: boolean): Promise<void> {
+  const { error } = await createClient().rpc("close_order", { p_order: id, p_closed: closed })
   if (error) throw error
 }
 

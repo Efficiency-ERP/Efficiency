@@ -11,7 +11,7 @@ import { SplitButton, type SplitButtonItem, type SplitButtonPrimary } from "@/co
 import { DOC_TYPES, docHref, docTypeOf, documentNumber, money } from "@/lib/documents/kinds"
 import { affaireActions, type ActionItem, type Affaire, type Flag, type FlagAction, type ProcessDocument } from "@/lib/documents/process"
 import { errorMessage } from "@/lib/errors"
-import { cancelDocument, createInvoice, createReturnableBackDraft, deleteDraft, deriveDocument } from "@/lib/supabase/documents"
+import { cancelDocument, closeOrder, createInvoice, createReturnableBackDraft, deleteDraft, deriveDocument } from "@/lib/supabase/documents"
 import { cn } from "@/lib/utils"
 
 const TONES: Record<Flag["tone"], string> = {
@@ -27,6 +27,7 @@ const actionKey = (action: FlagAction) =>
   action.kind === "derive" ? `${action.sourceId}|${action.target.key}`
     : action.kind === "cancel" ? `${action.documentId}|cancel`
       : action.kind === "delete_draft" ? `${action.documentId}|delete`
+        : action.kind === "close_order" ? `${action.documentId}|close`
         : action.kind === "invoice" ? `${action.sourceIds.join(",")}|invoice`
           : action.kind === "crates_back" ? `${action.contactId}|crates` : ""
 
@@ -55,7 +56,8 @@ export function useProcessActions({ flow, reload, onConfirmDelivery }: {
       onConfirmDelivery?.({ documentId: action.documentId, number: action.number })
       return
     }
-    if ((action.kind === "cancel" || action.kind === "delete_draft") && !window.confirm(action.confirm)) return
+    if ((action.kind === "cancel" || action.kind === "delete_draft" || action.kind === "close_order")
+      && action.confirm && !window.confirm(action.confirm)) return
     setBusyKey(actionKey(action))
     setActionError(null)
     try {
@@ -79,6 +81,7 @@ export function useProcessActions({ flow, reload, onConfirmDelivery }: {
         return
       }
       if (action.kind === "delete_draft") await deleteDraft(action.documentId)
+      else if (action.kind === "close_order") await closeOrder(action.documentId, action.closed)
       else await cancelDocument(action.documentId)
       await reload()
       setBusyKey(null)

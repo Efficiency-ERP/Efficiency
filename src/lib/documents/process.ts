@@ -22,6 +22,7 @@ export type ProcessDocument = {
   total: number | null
   deliveredAt: string | null                 // delivery notes: when the goods reached the customer
   dueDate: string | null                     // invoices: payment due date
+  closed: boolean                            // issued orders: the rest is no longer awaited
   lines: ProcessLine[]
 }
 
@@ -44,6 +45,8 @@ export type FlagAction =
   | { kind: "derive"; label: string; sourceId: string; target: DocType }
   | { kind: "cancel"; label: string; documentId: string; confirm: string }
   | { kind: "delete_draft"; label: string; documentId: string; confirm: string }
+  // close an order (stop waiting for the rest) or reopen it; only closing asks first
+  | { kind: "close_order"; label: string; documentId: string; closed: boolean; confirm?: string }
   | { kind: "confirm_delivery"; label: string; documentId: string; number: string }   // opens the delivery dialog
   | {                                                // a customer-level draft of returned crates
     kind: "crates_back"; label: string; organizationId: string; contactId: string
@@ -89,12 +92,14 @@ export type Affaire = {
   amount: number | null
   linesToDeliver: number                     // order lines still to deliver
   orderLinesTotal: number
+  linesDropped: number                       // undelivered lines of closed orders, no longer awaited
+  closed: boolean                            // one of its orders is closed
   cratesDelivered: number                    // sums over the affaire's delivery notes
   cratesReturned: number
   cratesOut: number
   deliveryCrates: Record<string, DeliveryCrates>   // per delivery note id
   crateReturns: CrateReturn[]                // returns that covered its delivery notes (or are attached drafts)
-  cancelActions: FlagAction[]                // cancel an order / delivery notes (not the flags' own "Refusé")
+  cancelActions: FlagAction[]                // cancel, close or reopen (not the flags' own "Refusé")
   flags: Flag[]
   stage: Stage
   owner: Owner | null                        // owner of the first flag; null once closed
@@ -285,7 +290,7 @@ function buildAffaire(
   const liveOrders = orders.filter(live)
   // A draft invoice made from nothing else counts too.
   const amountDocs = [issuedInvoices, liveOrders, quotes.filter(live), invoices.filter(live)].find((docs) => docs.length > 0) ?? []
-  const amounts = amountDocs.map((d) => d.total).filter((t): t is number => t !== null)
+  const amounts = amountDocs.map((d) => (d.kind === "order" ? orderValue(d, deliveries, links) : d.total)).filter((t): t is number => t !== null)
   let amount = amounts.length > 0 ? amounts.reduce((s, t) => s + t, 0) : null
   if (amount !== null && issuedInvoices.length > 0) {
     for (const n of notes.filter((x) => x.status === "issued")) {
@@ -308,7 +313,7 @@ function buildAffaire(
     organizationId: documents[0].organizationId,
     contactName: documents.find((d) => d.contactName)?.contactName ?? "",
     quotes, orders, deliveries, invoices, notes, links, amount,
-    linesToDeliver: 0, orderLinesTotal: 0,
+    linesToDeliver: 0, orderLinesTotal: 0, linesDropped: 0, closed: orders.some((o) => o.closed),
     cratesDelivered, cratesReturned, cratesOut: cratesDelivered - cratesReturned,
     deliveryCrates, crateReturns, cancelActions: [],
     flags: [], stage: "draft", owner: null,
@@ -326,16 +331,42 @@ function buildAffaire(
   const progress = orderProgress(draft, ctx)
   draft.linesToDeliver = progress.reduce((s, p) => s + p.remaining.length, 0)
   draft.orderLinesTotal = progress.reduce((s, p) => s + p.total, 0)
+  draft.linesDropped = progress.reduce((s, p) => s + p.dropped, 0)
   draft.flags = withClosingFlag(FLAG_RULES.flatMap((rule) => rule(draft, ctx)), draft)
-  draft.cancelActions = cancelActions(draft)
+  draft.cancelActions = cancelActions(draft, progress)
   draft.stage = stageOf(draft)
   draft.owner = draft.stage === "done" || draft.stage === "lost" ? null : draft.flags[0]?.owner ?? null
   return draft
 }
 
-// "Annuler la commande" (an issued order with no issued delivery note) and "Annuler le BL"
-// for each issued delivery note. "Refusé" lives on the quote's own flag.
-function cancelActions(a: Affaire): FlagAction[] {
+export const CLOSE_ORDER_CONFIRM =
+  "Clôturer cette commande ? Le reste ne sera plus attendu. Rien ne change dans le stock ni dans les factures. Vous pourrez la rouvrir."
+
+// What a closed order is worth before any invoice: its issued deliveries or receipts when
+// all their totals are known, else the order's own total.
+export function orderValue(order: ProcessDocument, moves: ProcessDocument[], links: ProcessLink[]): number | null {
+  if (!order.closed) return order.total
+  const totals = moves
+    .filter((m) => m.status === "issued" && links.some((l) => l.type === "fulfils" && l.fromId === m.id && l.toId === order.id))
+    .map((m) => m.total)
+  return totals.length > 0 && totals.every((t): t is number => t !== null) ? totals.reduce((s, t) => s + t, 0) : order.total
+}
+
+// "Clôturer" an order partly delivered or received, or "Rouvrir" a closed one. `remaining`:
+// some of the order is still awaited. `moves`: the affaire's deliveries or receipts.
+export function closingActions(
+  order: ProcessDocument, remaining: boolean, moves: ProcessDocument[], links: ProcessLink[],
+): FlagAction[] {
+  if (order.closed) return [{ kind: "close_order", label: "Rouvrir la commande", documentId: order.id, closed: false }]
+  const own = moves.filter((m) => links.some((l) => l.type === "fulfils" && l.fromId === m.id && l.toId === order.id))
+  if (!remaining || own.some((m) => m.status === "draft") || !own.some((m) => m.status === "issued")) return []
+  return [{ kind: "close_order", label: "Clôturer la commande", documentId: order.id, closed: true, confirm: CLOSE_ORDER_CONFIRM }]
+}
+
+// "Annuler la commande" (an issued order with no issued delivery note), closing or
+// reopening an order, and "Annuler le BL" for each issued delivery note. "Refusé" lives
+// on the quote's own flag.
+function cancelActions(a: Affaire, progress: OrderProgress[]): FlagAction[] {
   const actions: FlagAction[] = []
   for (const o of a.orders.filter((x) => x.status === "issued")) {
     const hasDelivery = a.links.some((l) => {
@@ -348,6 +379,7 @@ function cancelActions(a: Affaire): FlagAction[] {
       confirm: `Annuler la commande ${documentNumber(o)} ?`,
     })
   }
+  for (const p of progress) actions.push(...closingActions(p.order, p.remaining.length > 0, a.deliveries, a.links))
   for (const d of a.deliveries.filter((x) => x.status === "issued")) {
     actions.push({
       kind: "cancel", label: `Annuler le BL ${documentNumber(d)}`, documentId: d.id,
@@ -389,11 +421,12 @@ type Context = {
   billing: BillingState                      // which orders and delivery notes invoices already cover
 }
 
-type OrderProgress = { order: ProcessDocument; total: number; remaining: string[] }
+type OrderProgress = { order: ProcessDocument; total: number; remaining: string[]; dropped: number }
 
 // Per issued order: what is still to deliver (order quantity minus issued deliveries
 // linked by "fulfils"), per article and packaging. Only stocked articles are delivered:
-// services, expenses and free-text lines never need a delivery.
+// services, expenses and free-text lines never need a delivery. A closed order has nothing
+// remaining: its undelivered lines are "dropped".
 function orderProgress(a: Affaire, ctx: Context): OrderProgress[] {
   return a.orders.filter((o) => o.status === "issued").map((order) => {
     const delivered = new Map<string, number>()
@@ -414,7 +447,7 @@ function orderProgress(a: Affaire, ctx: Context): OrderProgress[] {
       ordered.set(k, (ordered.get(k) ?? 0) + line.quantity)
     }
     const remaining = [...ordered].filter(([k, q]) => q - (delivered.get(k) ?? 0) > 0).map(([k]) => k)
-    return { order, total: ordered.size, remaining }
+    return { order, total: ordered.size, remaining: order.closed ? [] : remaining, dropped: order.closed ? remaining.length : 0 }
   })
 }
 

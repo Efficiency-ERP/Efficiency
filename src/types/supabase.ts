@@ -1116,6 +1116,7 @@ export type Database = {
       }
       documents: {
         Row: {
+          closed_at: string | null
           contact_id: string | null
           created_at: string
           created_by: string | null
@@ -1137,6 +1138,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          closed_at?: string | null
           contact_id?: string | null
           created_at?: string
           created_by?: string | null
@@ -1157,6 +1159,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          closed_at?: string | null
           contact_id?: string | null
           created_at?: string
           created_by?: string | null
@@ -2432,6 +2435,7 @@ export type Database = {
     }
     Functions: {
       cancel_document: { Args: { p_document: string }; Returns: undefined }
+      close_order: { Args: { p_closed?: boolean; p_order: string }; Returns: undefined }
       create_credit_note: { Args: { p_invoice: string }; Returns: string }
       create_debit_note: { Args: { p_invoice: string }; Returns: string }
       create_invoice: { Args: { p_sources: string[] }; Returns: string }

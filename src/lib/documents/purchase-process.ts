@@ -4,7 +4,7 @@
 import { DOC_TYPES, docHref, docTypeOf, documentNumber } from "@/lib/documents/kinds"
 import { isBilled, isDeliveryInvoiced, type BillingState } from "@/lib/documents/invoicing"
 import {
-  byDate, crateAccounts, customerKey, daysBetween, formatDate, groupByLinks, stillDue, withClosingFlag,
+  byDate, closingActions, crateAccounts, customerKey, daysBetween, formatDate, groupByLinks, orderValue, stillDue, withClosingFlag,
   type CrateAccounts, type Flag, type FlagAction, type Owner, type ProcessDocument, type ProcessInput, type ProcessLine, type ProcessLink,
 } from "@/lib/documents/process"
 
@@ -25,6 +25,8 @@ export type PurchaseAffaire = {
   amount: number | null
   linesToReceive: number                     // order articles not fully received
   orderLinesTotal: number
+  linesDropped: number                       // unreceived articles of closed orders, no longer awaited
+  closed: boolean                            // one of its orders is closed
   cancelActions: FlagAction[]
   flags: Flag[]
   stage: PurchaseStage
@@ -81,15 +83,16 @@ function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], ctx: C
     organizationId: documents[0].organizationId,
     contactName: documents.find((d) => d.contactName)?.contactName ?? "",
     quotes, orders, receipts, returns, invoices, notes, links,
-    amount: amountOf({ quotes, orders, receipts, invoices, notes }),
-    linesToReceive: 0, orderLinesTotal: 0,
+    amount: amountOf({ quotes, orders, receipts, invoices, notes, links }),
+    linesToReceive: 0, orderLinesTotal: 0, linesDropped: 0, closed: orders.some((o) => o.closed),
     cancelActions: [], flags: [], stage: "draft", owner: null,
   }
   const progress = orderReceipts(a, ctx)
   a.linesToReceive = progress.reduce((s, p) => s + p.remaining, 0)
   a.orderLinesTotal = progress.reduce((s, p) => s + p.total, 0)
+  a.linesDropped = progress.reduce((s, p) => s + p.dropped, 0)
   a.flags = withClosingFlag(FLAG_RULES.flatMap((rule) => rule(a, ctx)), { documents, quotes, orders })
-  a.cancelActions = cancelActions(a, ctx)
+  a.cancelActions = cancelActions(a, ctx, progress)
   a.stage = stageOf(a)
   a.owner = a.stage === "done" || a.stage === "lost" ? null : a.flags[0]?.owner ?? null
   return a
@@ -97,7 +100,7 @@ function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], ctx: C
 
 // Issued invoices (with their notes) say what the affaire is worth; before them, the orders,
 // else the receipts, else the quotes; a note without an invoice stands for itself.
-function amountOf(a: Pick<PurchaseAffaire, "quotes" | "orders" | "receipts" | "invoices" | "notes">): number | null {
+function amountOf(a: Pick<PurchaseAffaire, "quotes" | "orders" | "receipts" | "invoices" | "notes" | "links">): number | null {
   const sum = (docs: ProcessDocument[]) => {
     const totals = docs.map((d) => d.total).filter((t): t is number => t !== null)
     return totals.length > 0 ? totals.reduce((s, t) => s + t, 0) : null
@@ -110,6 +113,7 @@ function amountOf(a: Pick<PurchaseAffaire, "quotes" | "orders" | "receipts" | "i
     return invoiced === null ? null : invoiced + noteTotal
   }
   const liveOrders = a.orders.filter((d) => d.status !== "cancelled")
+    .map((o) => ({ ...o, total: orderValue(o, a.receipts, a.links) }))
   const live = (docs: ProcessDocument[]) => docs.filter((d) => d.status !== "cancelled")
   const other = sum([liveOrders, live(a.receipts), live(a.quotes), live(a.invoices)].find((docs) => docs.length > 0) ?? [])
   return other ?? (a.notes.some((n) => n.status === "issued") ? noteTotal : null)
@@ -133,15 +137,17 @@ function shortArticles(wanted: Map<string, number>, got: ProcessDocument[]): num
   return [...wanted].filter(([id, q]) => q - (done.get(id) ?? 0) > 1e-6).length
 }
 
-type OrderReceipt = { order: ProcessDocument; total: number; remaining: number }
+type OrderReceipt = { order: ProcessDocument; total: number; remaining: number; dropped: number }
 
-// Per issued order: the stocked articles not fully received by its issued receipts.
+// Per issued order: the stocked articles not fully received by its issued receipts. A closed
+// order has nothing remaining: they are "dropped".
 function orderReceipts(a: PurchaseAffaire, ctx: Context): OrderReceipt[] {
   return a.orders.filter((o) => o.status === "issued").map((order) => {
     const wanted = quantities(order.lines, (id) => ctx.stocked.has(id))
     const got = a.receipts.filter((r) => r.status === "issued"
       && a.links.some((l) => l.type === "fulfils" && l.fromId === r.id && l.toId === order.id))
-    return { order, total: wanted.size, remaining: shortArticles(wanted, got) }
+    const short = shortArticles(wanted, got)
+    return { order, total: wanted.size, remaining: order.closed ? 0 : short, dropped: order.closed ? short : 0 }
   })
 }
 
@@ -313,8 +319,9 @@ const cratesRule: FlagRule = (a, ctx) => {
 
 const FLAG_RULES: FlagRule[] = [draftRule, receiveRule, confirmReceiptRule, invoiceRule, payRule, awaitingRule, cratesRule]
 
-// An order without a receipt, receipts no invoice covers, invoices without notes.
-function cancelActions(a: PurchaseAffaire, ctx: Context): FlagAction[] {
+// An order without a receipt, closing or reopening an order, receipts no invoice covers,
+// invoices without notes.
+function cancelActions(a: PurchaseAffaire, ctx: Context, progress: OrderReceipt[]): FlagAction[] {
   const actions: FlagAction[] = []
   for (const o of a.orders.filter((x) => x.status === "issued")) {
     const received = a.receipts.some((r) => r.status === "issued"
@@ -322,6 +329,7 @@ function cancelActions(a: PurchaseAffaire, ctx: Context): FlagAction[] {
     if (received || isBilled(o.id, ctx.billing)) continue
     actions.push({ kind: "cancel", label: "Annuler la commande", documentId: o.id, confirm: `Annuler la commande ${documentNumber(o)} ?` })
   }
+  for (const p of progress) actions.push(...closingActions(p.order, p.remaining > 0, a.receipts, a.links))
   for (const r of a.receipts.filter((x) => x.status === "issued" && !isDeliveryInvoiced(x.id, ctx.billing))) {
     actions.push({
       kind: "cancel", label: `Annuler la réception ${documentNumber(r)}`, documentId: r.id,
