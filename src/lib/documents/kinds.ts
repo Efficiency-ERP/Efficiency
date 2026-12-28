@@ -1,19 +1,20 @@
-// The four kinds of sales documents of slice 2, as the screens know them.
+// The sales documents, as the screens know them.
 // A "type" is the pair (kind, subtype) of the database; each has its own
 // route, labels and rules (calculated or not, priced or not).
 import type { Document } from "@/types/database"
 
 export type DocTypeKey = "quote" | "order" | "delivery" | "client_return" | "returnable_back" | "correction"
+  | "invoice" | "credit_note" | "debit_note"
 
 export type DocType = {
   key: DocTypeKey
-  kind: "quote" | "order" | "stock"
-  subtype: "delivery" | "client_return" | "returnable_back" | "correction" | null
+  kind: "quote" | "order" | "stock" | "invoice"
+  subtype: "delivery" | "client_return" | "returnable_back" | "correction" | "credit_note" | "debit_note" | null
   route: string          // list route, e.g. /dashboard/quotes
   title: string          // plural, for lists
   singular: string
   newLabel: string
-  calculated: boolean    // quotes and orders: discounts, taxes and totals
+  calculated: boolean    // quotes, orders and invoices: discounts, taxes and totals
   priced: boolean        // lines carry a unit price
   issuedLabel: string
 }
@@ -49,11 +50,29 @@ export const DOC_TYPES: Record<DocTypeKey, DocType> = {
     title: "Ajustements de stock", singular: "Ajustement de stock", newLabel: "Nouvel ajustement",
     calculated: false, priced: false, issuedLabel: "Émis",
   },
+  invoice: {
+    key: "invoice", kind: "invoice", subtype: null, route: "/dashboard/invoices",
+    title: "Factures", singular: "Facture", newLabel: "Nouvelle facture",
+    calculated: true, priced: true, issuedLabel: "Émise",
+  },
+  credit_note: {
+    key: "credit_note", kind: "invoice", subtype: "credit_note", route: "/dashboard/invoices",
+    title: "Avoirs", singular: "Avoir", newLabel: "Nouvel avoir",
+    calculated: true, priced: true, issuedLabel: "Émis",
+  },
+  debit_note: {
+    key: "debit_note", kind: "invoice", subtype: "debit_note", route: "/dashboard/invoices",
+    title: "Notes de débit", singular: "Note de débit", newLabel: "Nouvelle note de débit",
+    calculated: true, priced: true, issuedLabel: "Émise",
+  },
 }
 
 export function docTypeOf(d: Pick<Document, "kind" | "subtype">): DocType {
   if (d.kind === "quote") return DOC_TYPES.quote
   if (d.kind === "order") return DOC_TYPES.order
+  if (d.kind === "invoice") {
+    return d.subtype === "credit_note" ? DOC_TYPES.credit_note : d.subtype === "debit_note" ? DOC_TYPES.debit_note : DOC_TYPES.invoice
+  }
   if (d.subtype === "client_return") return DOC_TYPES.client_return
   if (d.subtype === "returnable_back") return DOC_TYPES.returnable_back
   if (d.subtype === "correction") return DOC_TYPES.correction

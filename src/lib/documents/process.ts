@@ -2,6 +2,7 @@
 // (a quote, its order, deliveries, returns...) and each affaire gets flags telling
 // what is pending. Pure: no database calls, the loaded rows come in as arguments.
 import { DOC_TYPES, docHref, docTypeOf, documentNumber, type DocType } from "@/lib/documents/kinds"
+import { isBilled, isDeliveryInvoiced, type BillingState } from "@/lib/documents/invoicing"
 
 export type ProcessLine = { articleId: string | null; packagingId: string | null; quantity: number }
 
@@ -18,6 +19,7 @@ export type ProcessDocument = {
   contactName: string
   total: number | null
   deliveredAt: string | null                 // delivery notes: when the goods reached the customer
+  dueDate: string | null                     // invoices: payment due date
   lines: ProcessLine[]
 }
 
@@ -25,13 +27,13 @@ export type ProcessDocument = {
 export type ProcessLink = { fromId: string; toId: string; type: string }
 
 export type FlagKey =
-  | "draft" | "awaiting_client" | "deliver" | "confirm_delivery" | "crates" | "invoice" | "done" | "cancelled" | "lost"
+  | "draft" | "awaiting_client" | "deliver" | "confirm_delivery" | "crates" | "invoice" | "collect" | "done" | "cancelled" | "lost"
 
 // Who has to move: "us" (our move) or "client" (we are waiting on the customer).
 export type Owner = "us" | "client"
 
 // Where an affaire stands in the sales pipeline (see stageOf).
-export type Stage = "draft" | "quote" | "deliver" | "confirm" | "invoice" | "done" | "lost"
+export type Stage = "draft" | "quote" | "deliver" | "confirm" | "invoice" | "collect" | "done" | "lost"
 
 export type FlagAction =
   | { kind: "open"; label: string; href: string }
@@ -43,6 +45,7 @@ export type FlagAction =
     kind: "crates_back"; label: string; organizationId: string; contactId: string
     articleId: string; quantity: number; note?: string
   }
+  | { kind: "invoice"; label: string; sourceIds: string[] }   // create an invoice from these orders / delivery notes
   | { kind: "soon"; label: string; hint: string }      // not available yet (unused for now; never rendered)
 
 export type Flag = {
@@ -76,6 +79,8 @@ export type Affaire = {
   quotes: ProcessDocument[]
   orders: ProcessDocument[]
   deliveries: ProcessDocument[]
+  invoices: ProcessDocument[]                // invoices (not notes)
+  notes: ProcessDocument[]                   // credit and debit notes
   links: ProcessLink[]
   amount: number | null
   linesToDeliver: number                     // order lines still to deliver
@@ -259,12 +264,21 @@ function buildAffaire(
   const quotes = documents.filter((d) => d.kind === "quote")
   const orders = documents.filter((d) => d.kind === "order")
   const deliveries = documents.filter((d) => isSubtype(d, "delivery"))
+  const invoices = documents.filter((d) => d.kind === "invoice" && d.subtype === null)
+  const notes = documents.filter((d) => d.kind === "invoice" && d.subtype !== null)
   const live = (d: ProcessDocument) => d.status !== "cancelled"
 
+  // Issued invoices (with their notes) say what the affaire is worth; before them, the orders, else the quotes.
+  const issuedInvoices = invoices.filter((d) => d.status === "issued")
   const liveOrders = orders.filter(live)
-  const amountDocs = liveOrders.length > 0 ? liveOrders : quotes.filter(live)
+  const amountDocs = issuedInvoices.length > 0 ? issuedInvoices : liveOrders.length > 0 ? liveOrders : quotes.filter(live)
   const amounts = amountDocs.map((d) => d.total).filter((t): t is number => t !== null)
-  const amount = amounts.length > 0 ? amounts.reduce((s, t) => s + t, 0) : null
+  let amount = amounts.length > 0 ? amounts.reduce((s, t) => s + t, 0) : null
+  if (amount !== null && issuedInvoices.length > 0) {
+    for (const n of notes.filter((x) => x.status === "issued")) {
+      amount += (n.subtype === "credit_note" ? -1 : 1) * (n.total ?? 0)
+    }
+  }
 
   const deliveryCrates: Record<string, DeliveryCrates> = {}
   for (const d of deliveries) {
@@ -280,7 +294,7 @@ function buildAffaire(
     documents,
     organizationId: documents[0].organizationId,
     contactName: documents.find((d) => d.contactName)?.contactName ?? "",
-    quotes, orders, deliveries, links, amount,
+    quotes, orders, deliveries, invoices, notes, links, amount,
     linesToDeliver: 0, orderLinesTotal: 0,
     cratesDelivered, cratesReturned, cratesOut: cratesDelivered - cratesReturned,
     deliveryCrates, crateReturns, cancelActions: [],
@@ -291,6 +305,10 @@ function buildAffaire(
     returnable, stocked, today, byId: new Map(documents.map((d) => [d.id, d])),
     customer: contactId ? crates.customers.get(`${draft.organizationId}|${contactId}`) ?? null : null,
     contactId,
+    billing: {
+      links,
+      liveInvoices: new Set(invoices.filter(live).map((d) => d.id)),
+    },
   }
   const progress = orderProgress(draft, ctx)
   draft.linesToDeliver = progress.reduce((s, p) => s + p.remaining.length, 0)
@@ -349,6 +367,7 @@ type Context = {
   byId: Map<string, ProcessDocument>
   customer: CustomerCrates | null            // the customer's crate account, across all its affaires
   contactId: string | null
+  billing: BillingState                      // which orders and delivery notes invoices already cover
 }
 
 type OrderProgress = { order: ProcessDocument; total: number; remaining: string[] }
@@ -380,10 +399,9 @@ function orderProgress(a: Affaire, ctx: Context): OrderProgress[] {
   })
 }
 
-// An issued order with lines that are never delivered (services, expenses, free text):
-// they are invoiced without a delivery.
-const hasServiceLines = (a: Affaire, ctx: Context) =>
-  a.orders.some((o) => o.status === "issued" && o.lines.some((l) => !l.articleId || !ctx.stocked.has(l.articleId)))
+// Lines that are never delivered (services, expenses, free text): invoiced without a delivery.
+const hasServiceLines = (order: ProcessDocument, ctx: Context) =>
+  order.lines.some((l) => !l.articleId || !ctx.stocked.has(l.articleId))
 
 function returnableQuantity(d: ProcessDocument, returnable: Set<string>): number {
   return d.lines.reduce((s, l) => s + (l.articleId && returnable.has(l.articleId) ? l.quantity : 0), 0)
@@ -391,9 +409,8 @@ function returnableQuantity(d: ProcessDocument, returnable: Set<string>): number
 
 // ---- flags -----------------------------------------------------------------------
 // Each rule returns the flags it raises for an affaire. The list is ordered: the
-// first flag of an affaire is its "Prochaine étape". To add a flag (e.g. "À
-// encaisser"), write a rule and put it in the right place of FLAG_RULES.
-// "À encaisser" (owner client, with a due date / "en retard") arrives with payments.
+// first flag of an affaire is its "Prochaine étape". To add a flag, write a rule
+// and put it in the right place of FLAG_RULES.
 
 type FlagRule = (a: Affaire, ctx: Context) => Flag[]
 
@@ -443,24 +460,26 @@ const awaitingClientRule: FlagRule = (a, ctx) =>
     }]
   })
 
-const INVOICE_SOON = "La facturation arrive avec l'étape suivante"
-
 const deliverRule: FlagRule = (a, ctx) =>
   orderProgress(a, ctx).filter((p) => p.remaining.length > 0).map((p) => {
     const draftDelivery = a.deliveries.find((d) =>
       d.status === "draft" && a.links.some((l) => l.type === "fulfils" && l.fromId === d.id && l.toId === p.order.id))
     const n = p.remaining.length
+    const actions: FlagAction[] = [
+      draftDelivery
+        ? { kind: "open", label: "Ouvrir le BL", href: docHref(draftDelivery) }
+        : { kind: "derive", label: "Créer le BL", sourceId: p.order.id, target: DOC_TYPES.delivery },
+    ]
+    if (!isBilled(p.order.id, ctx.billing)) {
+      actions.push({ kind: "invoice", label: "Facturer avant livraison", sourceIds: [p.order.id] })
+    }
     return {
       key: "deliver" as const,
       label: "À livrer",
       detail: `${n} ligne${n > 1 ? "s" : ""}`,
       tone: "violet" as const,
       owner: "us" as const,
-      actions: [
-        draftDelivery
-          ? { kind: "open" as const, label: "Ouvrir le BL", href: docHref(draftDelivery) }
-          : { kind: "derive" as const, label: "Créer le BL", sourceId: p.order.id, target: DOC_TYPES.delivery },
-      ],
+      actions,
     }
   })
 
@@ -499,26 +518,75 @@ const cratesRule: FlagRule = (a, ctx) => {
 }
 
 // One "À facturer" flag per affaire, whatever the reasons: goods delivered, services ordered.
+// Raised by an issued delivery note no invoice covers, or an issued order with service lines
+// that no invoice bills. A draft invoice is shown by its own flag, so no action here then.
 const invoiceRule: FlagRule = (a, ctx) => {
+  const toInvoice = a.deliveries.filter((d) => d.status === "issued" && !isDeliveryInvoiced(d.id, ctx.billing))
+  const unbilled = a.orders.filter((o) => o.status === "issued" && !isBilled(o.id, ctx.billing))
+  const servicesPending = unbilled.filter((o) => hasServiceLines(o, ctx))
+  if (toInvoice.length === 0 && servicesPending.length === 0) return []
   const reasons = [
-    ...(a.deliveries.some((d) => d.status === "issued") ? ["livré"] : []),
-    ...(hasServiceLines(a, ctx) ? ["prestations"] : []),
+    ...(toInvoice.length > 0 ? ["livré"] : []),
+    ...(servicesPending.length > 0 ? ["prestations"] : []),
   ]
-  if (reasons.length === 0) return []
+  // What "Créer la facture" bills: a whole order once nothing is left to deliver (its
+  // delivery notes and services come with it); otherwise only what was delivered, from the
+  // delivery notes (an order still being delivered is invoiced in full by "Facturer avant
+  // livraison", not here).
+  const remaining = new Map(orderProgress(a, ctx).map((p) => [p.order.id, p.remaining.length]))
+  const fulfilsOrder = (d: ProcessDocument, o: ProcessDocument) =>
+    a.links.some((l) => l.type === "fulfils" && l.fromId === d.id && l.toId === o.id)
+  const wholeOrders = unbilled.filter((o) => (remaining.get(o.id) ?? 0) === 0 &&
+    (hasServiceLines(o, ctx) || toInvoice.some((d) => fulfilsOrder(d, o))))
+  const sourceIds = [
+    ...wholeOrders.map((o) => o.id),
+    ...toInvoice.filter((d) => !wholeOrders.some((o) => fulfilsOrder(d, o))).map((d) => d.id),
+  ]
+  // Only services pending on an order still being delivered: the order itself.
+  if (sourceIds.length === 0) sourceIds.push(...servicesPending.map((o) => o.id))
+  const hasDraftInvoice = a.invoices.some((d) => d.status === "draft")
   return [{
     key: "invoice" as const,
     label: "À facturer",
     detail: reasons.join(", "),
-    hint: INVOICE_SOON,
     tone: "green" as const,
     owner: "us" as const,
-    actions: [],                             // invoicing actions ("Créer la facture", "Facturer avant livraison") come with slice 3
+    actions: hasDraftInvoice ? [] : [{ kind: "invoice" as const, label: "Créer la facture", sourceIds }],
   }]
 }
 
-// Our moves first, then what we wait on. "À encaisser" (owner client) goes after invoiceRule
-// when payments arrive.
-const FLAG_RULES: FlagRule[] = [draftRule, deliverRule, confirmDeliveryRule, invoiceRule, awaitingClientRule, cratesRule]
+const formatDate = (iso: string) => iso.split("-").reverse().join("/")
+
+// What an issued invoice still asks of the customer: its total plus debit notes minus credit notes.
+function stillDue(invoice: ProcessDocument, a: Affaire): number {
+  let due = invoice.total ?? 0
+  for (const l of a.links) {
+    if (l.type !== "corrects" || l.toId !== invoice.id) continue
+    const note = a.notes.find((n) => n.id === l.fromId)
+    if (!note || note.status !== "issued") continue
+    due += (note.subtype === "credit_note" ? -1 : 1) * (note.total ?? 0)
+  }
+  return due
+}
+
+// One "À encaisser" flag per issued invoice with something still due.
+const collectRule: FlagRule = (a, ctx) =>
+  a.invoices.filter((i) => i.status === "issued" && stillDue(i, a) > 0.0005).map((i) => {
+    const late = i.dueDate !== null && i.dueDate < ctx.today
+    return {
+      key: "collect" as const,
+      label: "À encaisser",
+      detail: i.dueDate === null ? undefined : late ? `en retard de ${daysBetween(i.dueDate, ctx.today)} j` : `échéance ${formatDate(i.dueDate)}`,
+      tone: late ? "amber" as const : "blue" as const,
+      owner: "client" as const,
+      actions: [{ kind: "open" as const, label: "Voir la facture", href: docHref(i) }],
+    }
+  })
+
+// Our moves first, then what we wait on.
+const FLAG_RULES: FlagRule[] = [
+  draftRule, deliverRule, confirmDeliveryRule, invoiceRule, collectRule, awaitingClientRule, cratesRule,
+]
 
 // Finished, lost or cancelled: only when no rule above raised anything.
 export function withClosingFlag(flags: Flag[], a: Pick<Affaire, "documents" | "quotes" | "orders">): Flag[] {
@@ -542,8 +610,9 @@ export function withClosingFlag(flags: Flag[], a: Pick<Affaire, "documents" | "q
 //  - "deliver": any "À livrer" flag (ours, takes priority over what follows)
 //  - "confirm": "Livraison à confirmer" and nothing to deliver
 //  - "invoice": "À facturer" and nothing to deliver or confirm
+//  - "collect": "À encaisser" (an issued invoice still due) and nothing above
 //  - "quote":   "En attente du client" and nothing of ours pending except drafts
-//  - crates never decide the stage: crates out come with À facturer for now
+//  - crates never decide the stage
 export function stageOf(a: Pick<Affaire, "documents" | "flags">): Stage {
   const has = (key: FlagKey) => a.flags.some((f) => f.key === key)
   if (has("lost") || has("cancelled")) return "lost"
@@ -552,6 +621,7 @@ export function stageOf(a: Pick<Affaire, "documents" | "flags">): Stage {
   if (has("deliver")) return "deliver"
   if (has("confirm_delivery")) return "confirm"
   if (has("invoice")) return "invoice"
+  if (has("collect")) return "collect"
   if (has("awaiting_client")) return "quote"
   if (has("draft")) return "draft"
   return "done"

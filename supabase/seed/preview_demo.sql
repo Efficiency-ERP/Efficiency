@@ -284,7 +284,7 @@ returns uuid language sql as $$
   insert into public.documents (organization_id, kind, subtype, contact_id, date)
   values (p_org, p_kind, p_sub, p_contact, p_date) returning id
 $$;
--- A line at the customer's default price (quotes, orders and delivery notes hold a price).
+-- A line at the customer's default price (quotes, orders, invoices and delivery notes hold a price).
 create function pg_temp.line(p_doc uuid, p_pos int, p_article uuid, p_qty numeric, p_pack uuid default null)
 returns uuid language plpgsql as $$
 declare v uuid; d public.documents;
@@ -292,7 +292,7 @@ begin
   select * into d from public.documents where id = p_doc;
   insert into public.document_lines (document_id, position, article_id, quantity, packaging_id)
   values (p_doc, p_pos, p_article, p_qty, p_pack) returning id into v;
-  if d.kind in ('quote','order') or d.subtype in ('delivery','client_return') then
+  if d.kind in ('quote','order','invoice') or d.subtype in ('delivery','client_return') then
     insert into public.document_line_prices (line_id, unit_price)
     select v, coalesce(public.default_unit_price(d.organization_id, d.contact_id, p_article, l.base_quantity, d.date), 0)
       from public.document_lines l where l.id = v;
@@ -376,6 +376,7 @@ begin
 
   -- d-7   S4: the hotel orders
   s4o := pg_temp.next(q, 'order', null, t - 7);
+  update public.documents set external_number = 'BEL-2291' where id = s4o;   -- the hotel's own order number
   perform public.issue_document(s4o);
 
   -- d-6   S4: first delivery, 2 of 3 cases (and 2 crates), no water yet
@@ -436,6 +437,61 @@ begin
   -- today: cancellations (dated today)
   perform public.cancel_document(s2);     -- S2 refused
   perform public.cancel_document(s8bl);   -- S8 delivery cancelled, stock back
+end $$;
+
+-- ---- invoices (slice 3) --------------------------------------------
+-- Left to invoice for testing: S5 grocery (delivered, part returned), S6 catering
+-- (service), S3 clinic (invoice before delivery), S4 hotel (partly delivered).
+--   S13 Leila    direct invoice 20 days ago, due cash on the day   → À encaisser, en retard
+--   S12 Hôtel    invoiced from its delivery note, credit note for
+--                6 damaged bottles                                 → À encaisser
+--   S11 Snack    draft invoice of the water delivery note          → Brouillon à émettre
+create function pg_temp.invoice_at(p_doc uuid, p_date date)
+returns void language sql as $$
+  update public.documents set date = p_date where id = p_doc;
+  update public.document_financials f
+     set due_date = p_date + coalesce((select ct.payment_terms_days from public.contact_terms ct
+                                        where ct.organization_id = d.organization_id and ct.contact_id = d.contact_id), 0)
+    from public.documents d where d.id = p_doc and f.document_id = d.id;
+$$;
+
+do $$
+declare
+  cafe   uuid := 'd0000000-0000-4000-8000-0000000000c1';
+  hotel  uuid := 'd0000000-0000-4000-8000-000000000101';
+  leila  uuid := 'd0000000-0000-4000-8000-000000000103';
+  snack  uuid := 'd0000000-0000-4000-8000-000000000106';
+  soda   uuid := 'd0000000-0000-4000-8000-000000000502';
+  crate  uuid := 'd0000000-0000-4000-8000-000000000503';
+  cappu  uuid := 'd0000000-0000-4000-8000-000000000510';
+  croiss uuid := 'd0000000-0000-4000-8000-000000000508';
+  t date := current_date;
+  inv uuid; av uuid; bl uuid;
+begin
+  -- d-20  S13: Leila, a direct invoice (no quote), due the same day
+  inv := pg_temp.doc(cafe, 'invoice', null, leila, t - 20);
+  perform pg_temp.line(inv, 1, cappu, 20); perform pg_temp.line(inv, 2, croiss, 20);
+  perform pg_temp.invoice_at(inv, t - 20);
+  perform public.issue_invoice(inv);
+
+  -- d-9   S12: the hotel's first delivery note, invoiced
+  select d.id into bl from public.documents d
+   where d.organization_id = cafe and d.contact_id = hotel and d.subtype = 'delivery' and d.date = t - 10;
+  inv := public.create_invoice(array[bl]);
+  perform pg_temp.invoice_at(inv, t - 9);
+  perform public.issue_invoice(inv);
+
+  -- d-1   S12: credit note for 6 damaged bottles (no return to stock)
+  av := public.create_credit_note(inv);
+  update public.documents set date = t - 1 where id = av;
+  delete from public.document_lines where document_id = av and article_id <> soda;
+  update public.document_lines set packaging_id = null, quantity = 6 where document_id = av;
+  perform public.issue_credit_note(av);
+
+  -- today S11: draft invoice of the snack's big water delivery note
+  select d.id into bl from public.documents d
+   where d.organization_id = cafe and d.contact_id = snack and d.subtype = 'delivery' and d.date = t - 1;
+  perform public.create_invoice(array[bl]);
 end $$;
 
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);

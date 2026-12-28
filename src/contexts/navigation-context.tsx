@@ -1,7 +1,7 @@
 "use client"
 
 import React, { createContext, useContext } from "react"
-import { Home, FileText, FileSignature, Users, Newspaper, ShoppingCart, Warehouse } from "lucide-react"
+import { Home, FileSignature, Users, Newspaper, ShoppingCart, Warehouse } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { isLegacyRoute } from "@/lib/v1-scope"
 
@@ -28,8 +28,8 @@ const NavigationContext = createContext<NavigationContextType | undefined>(undef
 // tab; the sibling pages within it (Quotes/Orders/Deliveries/Returns/Crates under
 // Sales, Orders/Consignments under Purchasing, Prices/Categories under
 // Articles) are reached via the SectionTabs strip at the top of each page,
-// not as separate sidebar entries — Invoices stays flat since it's shared
-// by both flows, not owned by either side.
+// not as separate sidebar entries. Sales invoices are a Ventes tab; supplier
+// invoices will be an Achats tab.
 const allNavigationItems: NavigationItem[] = [
   {
     title: "Tableau de bord",
@@ -41,7 +41,7 @@ const allNavigationItems: NavigationItem[] = [
     url: "/dashboard/sales",
     icon: FileSignature,
     activePaths: [
-      "/dashboard/quotes", "/dashboard/sales-orders", "/dashboard/deliveries", "/dashboard/returns", "/dashboard/consignments",
+      "/dashboard/quotes", "/dashboard/sales-orders", "/dashboard/deliveries", "/dashboard/invoices", "/dashboard/returns", "/dashboard/consignments",
     ],
   },
   {
@@ -49,11 +49,6 @@ const allNavigationItems: NavigationItem[] = [
     url: "/dashboard/purchasing",
     icon: ShoppingCart,
     activePaths: ["/dashboard/orders"],
-  },
-  {
-    title: "Factures",
-    url: "/dashboard/invoices",
-    icon: FileText,
   },
   {
     title: "Contacts",
@@ -122,6 +117,7 @@ function generateBreadcrumbs(path: string): Array<{ label: string; href: string;
     breadcrumbs.push({ label: "Achats", href: "/dashboard/purchasing", isLast: false })
     breadcrumbs.push({ label: "Commandes", href: "/dashboard/orders", isLast: true })
   } else if (pathSegments.includes("invoices")) {
+    breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Factures", href: "/dashboard/invoices", isLast: true })
   } else if (pathSegments.includes("contacts")) {
     breadcrumbs.push({ label: "Contacts", href: "/dashboard/contacts", isLast: true })
