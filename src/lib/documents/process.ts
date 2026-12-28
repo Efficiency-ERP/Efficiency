@@ -283,7 +283,8 @@ function buildAffaire(
   // Issued invoices (with their notes) say what the affaire is worth; before them, the orders, else the quotes.
   const issuedInvoices = invoices.filter((d) => d.status === "issued")
   const liveOrders = orders.filter(live)
-  const amountDocs = issuedInvoices.length > 0 ? issuedInvoices : liveOrders.length > 0 ? liveOrders : quotes.filter(live)
+  // A draft invoice made from nothing else counts too.
+  const amountDocs = [issuedInvoices, liveOrders, quotes.filter(live), invoices.filter(live)].find((docs) => docs.length > 0) ?? []
   const amounts = amountDocs.map((d) => d.total).filter((t): t is number => t !== null)
   let amount = amounts.length > 0 ? amounts.reduce((s, t) => s + t, 0) : null
   if (amount !== null && issuedInvoices.length > 0) {
@@ -354,6 +355,12 @@ function cancelActions(a: Affaire): FlagAction[] {
     })
   }
   return actions
+}
+
+// Total of a stage; null when none of its affaires has an amount (e.g. unpriced deliveries).
+export function stageAmount(affaires: { amount: number | null }[]): number | null {
+  const known = affaires.map((a) => a.amount).filter((n): n is number => n !== null)
+  return known.length > 0 ? known.reduce((s, n) => s + n, 0) : null
 }
 
 // The row's single primary button (first action of the FIRST flag only; none if that flag

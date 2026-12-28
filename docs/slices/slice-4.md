@@ -10,7 +10,8 @@ Source: V1 model, Review tab "Purchases journey", Schema tab "Documents", worked
   supplier invoice, supplier credit note, supplier debit note.
 - **Screens:** Achats back in the menu, with tabs Vue d'ensemble, Commandes, Réceptions, Factures, Retours, Consignations.
   The old `purchasing` and `orders` screens are replaced.
-- **Achats pipeline:** Brouillons, À recevoir, Facture attendue, À payer (until payments, slice 5), Terminé, Annulés.
+- **Achats pipeline:** Brouillons, À recevoir, Réception à confirmer (a receipt prepared from an
+  order, to check and validate), Facture attendue, À payer (until payments, slice 5), Terminé, Annulés.
   As in Ventes, crates raise a reminder ("5 casiers à rendre") without changing the stage.
 
 ## Journey

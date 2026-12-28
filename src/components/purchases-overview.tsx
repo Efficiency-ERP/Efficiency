@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
 import { docHref, documentNumber, money } from "@/lib/documents/kinds"
-import type { ProcessInput } from "@/lib/documents/process"
+import { stageAmount, type ProcessInput } from "@/lib/documents/process"
 import { groupPurchases, type PurchaseAffaire, type PurchaseStage } from "@/lib/documents/purchase-process"
 import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
@@ -18,6 +18,7 @@ import { loadPurchaseProcess } from "@/lib/supabase/documents"
 const PIPELINE: { stage: PurchaseStage; label: string }[] = [
   { stage: "draft", label: "Brouillons" },
   { stage: "receive", label: "À recevoir" },
+  { stage: "confirm", label: "Réception à confirmer" },
   { stage: "invoice", label: "Facture attendue" },
   { stage: "pay", label: "À payer" },
   { stage: "done", label: "Terminé" },
@@ -54,7 +55,7 @@ export function PurchasesOverview() {
 
   const pipeline = useMemo(() => PIPELINE.map((p) => {
     const inStage = affaires.filter((a) => a.stage === p.stage)
-    return { ...p, count: inStage.length, amount: inStage.reduce((sum, a) => sum + (a.amount ?? 0), 0) }
+    return { ...p, count: inStage.length, amount: stageAmount(inStage) }
   }), [affaires])
 
   // Most recent activity first (already sorted), our move before the supplier's.
@@ -70,7 +71,7 @@ export function PurchasesOverview() {
     <div className="space-y-4">
       <SectionTabs tabs={PURCHASING_TABS} />
       <h1 className="text-2xl font-bold">Achats</h1>
-      <PipelineBar boxes={pipeline} selected={stage} onSelect={setStage} className="lg:grid-cols-6" />
+      <PipelineBar boxes={pipeline} selected={stage} onSelect={setStage} className="lg:grid-cols-7" />
       {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}
       {actionError && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{actionError}</div>}
       {data === null && !error ? <div className="text-muted-foreground">Chargement...</div> : (

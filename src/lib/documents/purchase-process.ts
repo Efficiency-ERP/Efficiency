@@ -8,7 +8,7 @@ import {
   type CrateAccounts, type Flag, type FlagAction, type Owner, type ProcessDocument, type ProcessInput, type ProcessLine, type ProcessLink,
 } from "@/lib/documents/process"
 
-export type PurchaseStage = "draft" | "receive" | "invoice" | "pay" | "done" | "lost"
+export type PurchaseStage = "draft" | "receive" | "confirm" | "invoice" | "pay" | "done" | "lost"
 
 export type PurchaseAffaire = {
   id: string
@@ -108,7 +108,8 @@ function amountOf(a: Pick<PurchaseAffaire, "orders" | "receipts" | "invoices" | 
     return invoiced === null ? null : invoiced + noteTotal
   }
   const liveOrders = a.orders.filter((d) => d.status !== "cancelled")
-  const other = sum(liveOrders.length > 0 ? liveOrders : a.receipts.filter((d) => d.status !== "cancelled"))
+  const live = (docs: ProcessDocument[]) => docs.filter((d) => d.status !== "cancelled")
+  const other = sum([liveOrders, live(a.receipts), live(a.invoices)].find((docs) => docs.length > 0) ?? [])
   return other ?? (a.notes.some((n) => n.status === "issued") ? noteTotal : null)
 }
 
@@ -156,8 +157,14 @@ function fullyReturned(receipt: ProcessDocument, a: PurchaseAffaire, ctx: Contex
 
 type FlagRule = (a: PurchaseAffaire, ctx: Context) => Flag[]
 
+// The issued order a draft receipt was made from: its goods are expected, to be checked.
+const orderOfDraftReceipt = (d: ProcessDocument, a: PurchaseAffaire) =>
+  d.status === "draft" && isStock(d, "receipt")
+    ? a.orders.find((o) => o.status === "issued" && a.links.some((l) => l.type === "fulfils" && l.fromId === d.id && l.toId === o.id))
+    : undefined
+
 const draftRule: FlagRule = (a) =>
-  a.documents.filter((d) => d.status === "draft").map((d) => ({
+  a.documents.filter((d) => d.status === "draft" && !orderOfDraftReceipt(d, a)).map((d) => ({
     key: "draft" as const,
     label: "Brouillon à valider",
     detail: docTypeOf(d).singular,
@@ -177,15 +184,28 @@ const receiveFlag = (n: number, action: FlagAction): Flag => ({
   tone: "violet", owner: "client", actions: [action],
 })
 
-// Goods awaited: on an issued order, or on an issued invoice that bills no order.
+// A receipt prepared from an order and not validated yet: check the quantities, then validate.
+const confirmReceiptRule: FlagRule = (a) =>
+  a.receipts.filter((r) => orderOfDraftReceipt(r, a)).map((r) => ({
+    key: "confirm_delivery" as const,
+    label: "Réception à confirmer",
+    tone: "violet" as const,
+    owner: "us" as const,
+    actions: [
+      { kind: "open" as const, label: "Vérifier et valider", href: docHref(r) },
+      {
+        kind: "delete_draft" as const, label: "Supprimer la réception", documentId: r.id,
+        confirm: "Supprimer cette réception en brouillon ? Cette action est définitive.",
+      },
+    ],
+  }))
+
+// Goods awaited: on an issued order with no receipt being prepared, or on an issued
+// invoice that bills no order.
 const receiveRule: FlagRule = (a, ctx) => {
-  const fromOrders = orderReceipts(a, ctx).filter((p) => p.remaining > 0).map((p) => {
-    const draft = a.receipts.find((r) =>
-      r.status === "draft" && a.links.some((l) => l.type === "fulfils" && l.fromId === r.id && l.toId === p.order.id))
-    return receiveFlag(p.remaining, draft
-      ? { kind: "open", label: "Ouvrir la réception", href: docHref(draft) }
-      : { kind: "derive", label: "Réceptionner", sourceId: p.order.id, target: DOC_TYPES.receipt })
-  })
+  const fromOrders = orderReceipts(a, ctx)
+    .filter((p) => p.remaining > 0 && !a.receipts.some((r) => orderOfDraftReceipt(r, a)?.id === p.order.id))
+    .map((p) => receiveFlag(p.remaining, { kind: "derive", label: "Réceptionner", sourceId: p.order.id, target: DOC_TYPES.receipt }))
   const fromInvoices = a.invoices.filter((i) => i.status === "issued").flatMap((invoice) => {
     const billed = a.links.filter((l) => l.type === "bills" && l.fromId === invoice.id).map((l) => ctx.byId.get(l.toId))
     if (billed.some((d) => d?.kind === "order")) return []
@@ -266,7 +286,7 @@ const cratesRule: FlagRule = (a, ctx) => {
   }]
 }
 
-const FLAG_RULES: FlagRule[] = [draftRule, receiveRule, invoiceRule, payRule, cratesRule]
+const FLAG_RULES: FlagRule[] = [draftRule, receiveRule, confirmReceiptRule, invoiceRule, payRule, cratesRule]
 
 // An order without a receipt, receipts no invoice covers, invoices without notes.
 function cancelActions(a: PurchaseAffaire, ctx: Context): FlagAction[] {
@@ -300,6 +320,7 @@ function stageOf(a: Pick<PurchaseAffaire, "documents" | "flags">): PurchaseStage
   if (has("done")) return "done"
   if (!a.documents.some((d) => d.status === "issued")) return "draft"
   if (has("receive")) return "receive"
+  if (has("confirm_delivery")) return "confirm"
   if (has("invoice")) return "invoice"
   if (has("pay")) return "pay"
   if (has("draft")) return "draft"

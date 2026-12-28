@@ -92,7 +92,7 @@ export function useProcessActions({ flow, reload, onConfirmDelivery }: {
 }
 
 export function PipelineBar<S extends string>({ boxes, selected, onSelect, className }: {
-  boxes: { stage: S; label: string; count: number; amount: number }[]
+  boxes: { stage: S; label: string; count: number; amount: number | null }[]
   selected: S | null
   onSelect: (stage: S | null) => void
   className: string                     // the columns on a wide screen
@@ -111,7 +111,7 @@ export function PipelineBar<S extends string>({ boxes, selected, onSelect, class
         >
           <div className="text-sm text-muted-foreground">{p.label}</div>
           <div className="text-2xl font-bold">{p.count}</div>
-          <div className="text-sm">{money(p.amount)}</div>
+          <div className="text-sm">{p.amount === null ? "-" : money(p.amount)}</div>
         </button>
       ))}
     </div>

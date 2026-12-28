@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useOrganizationSelection } from "@/contexts/organization-context"
 import { useUser } from "@/contexts/user-context"
 import { docHref, documentNumber, money } from "@/lib/documents/kinds"
-import { groupAffaires, type Affaire, type Stage } from "@/lib/documents/process"
+import { groupAffaires, stageAmount, type Affaire, type Stage } from "@/lib/documents/process"
 import { errorMessage } from "@/lib/errors"
 import { organizationName } from "@/lib/labels"
 import { SALES_TABS } from "@/lib/section-tabs-config"
@@ -53,7 +53,7 @@ export function SalesOverview() {
 
   const pipeline = useMemo(() => PIPELINE.map((p) => {
     const inStage = affaires.filter((a) => a.stage === p.stage)
-    return { ...p, count: inStage.length, amount: inStage.reduce((sum, a) => sum + (a.amount ?? 0), 0) }
+    return { ...p, count: inStage.length, amount: stageAmount(inStage) }
   }), [affaires])
 
   // Most recent activity first (already sorted), our move before the customer's.
