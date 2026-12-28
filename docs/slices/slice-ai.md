@@ -25,10 +25,12 @@ Not here: expenses and fixed assets (with the expenses slice), bank statements, 
 | Step | Who | What |
 |---|---|---|
 | 1. Store | App | The file goes to a private bucket. Whatever happens next, it is kept. Same file already read: warning with a link |
+| 1b. Text | App | PDF made by a computer: its exact text is taken out, no AI. Photo or scan: nothing to take |
+| 1c. Sort | Decisions API | Usable or not, and which type (questions 1 and 3), from that text or the first page's image. Unusable files stop here, before the paid reading |
 | 2. Read | OpenAI reading model | Copies what is printed into a fixed format: title, names, tax IDs, number, date, lines, printed totals. Unreadable = empty, never guessed. It does not know our catalogue |
 | 3. Match exactly | App | Contact by tax ID; article by the supplier's code, then by wording already confirmed. No AI |
 | 4. Decide | OpenAI Decisions API | Only what step 3 left open, in one request: a list of closed questions, each with a probability |
-| 5. Check | App | Quantity x price = line amount; lines = printed total; duplicate supplier number |
+| 5. Check | App | Numbers read must exist in the PDF's text, when there is one; quantity x price = line amount; lines = printed total; duplicate supplier number |
 | 6. Draft | App | Draft filled in (or the file goes to "À classer"), original beside it, doubtful values marked |
 | 7. Validate | User | Corrects and validates. The app remembers the supplier's code and wording, so step 4 has less to do next time |
 
@@ -71,6 +73,12 @@ document, delete.
 
 An order or receipt is only ever proposed, never linked alone. The two limits are settings, adjusted on real documents.
 The probability covers the choice, not the reading: a misread quantity is caught by the arithmetic of step 5.
+
+## No separate OCR
+
+The reading model reads the image itself, layout included. A classic OCR (Tesseract) is not added: on photos, handwriting,
+Arabic and tables it makes its own mistakes, which the model would then receive as facts. To reconsider only if the tests on
+real documents show misread numbers.
 
 ## When something fails
 
