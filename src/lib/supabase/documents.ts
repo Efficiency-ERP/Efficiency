@@ -522,6 +522,9 @@ export type DraftLineInput = {
   unitPrice: number | null         // ignored when the document has no price; null = empty (purchases only)
   components: DraftComponentInput[]
   vat: DraftVat | null             // purchases: the VAT to set on this line; null = leave as the database has it
+  printedCode?: string | null      // what the other side's paper says
+  printedLabel?: string | null
+  priceBaseQuantity?: number | null // the price is for this many base units; null = per base unit
 }
 
 export type DraftVat = {
@@ -550,6 +553,7 @@ export type DraftInput = {
   vatTaxIds: string[]                    // ids of the VAT taxes, to find a line's VAT component
   lines: DraftLineInput[]
   originalLineIds: string[]
+  origin?: "ai"                          // set when the document is created, never changed
   delivery: {
     driver_contact_id: string | null
     vehicle: string | null
@@ -596,6 +600,7 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
       .insert({
         organization_id: input.organizationId, kind: type.kind, subtype: type.subtype, flow: type.flow,
         date: input.date, contact_id: input.contactId, ...extra,
+        ...(input.origin ? { origin: input.origin } : {}),
       })
       .select("id").single()
     if (error) throw error
@@ -618,6 +623,7 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
     const row = {
       document_id: id as string, position: index, article_id: l.articleId, description: l.description,
       unit_id: l.unitId, quantity: l.quantity, packaging_id: l.packagingId,
+      printed_code: l.printedCode ?? null, printed_label: l.printedLabel ?? null,
     }
     if (l.id && keptIds.has(l.id)) {
       lineIds.set(index, l.id)
@@ -632,6 +638,7 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
     const { error } = await supabase.from("document_lines").update({
       position: index, article_id: l.articleId, description: l.description,
       unit_id: l.unitId, quantity: l.quantity, packaging_id: l.packagingId,
+      printed_code: l.printedCode ?? null, printed_label: l.printedLabel ?? null,
     }).eq("id", lineId)
     if (error) throw error
   }
@@ -658,10 +665,12 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
           if (taxes.error) throw taxes.error
         }
       } else if (isNew || !l.priceId) {
-        const { error } = await supabase.from("document_line_prices").insert({ line_id: lineId, unit_price: l.unitPrice })
+        const { error } = await supabase.from("document_line_prices")
+          .insert({ line_id: lineId, unit_price: l.unitPrice, price_base_quantity: l.priceBaseQuantity ?? null })
         if (error) throw error
       } else if (l.priceChanged) {
-        const { error } = await supabase.from("document_line_prices").update({ unit_price: l.unitPrice }).eq("id", l.priceId)
+        const { error } = await supabase.from("document_line_prices")
+          .update({ unit_price: l.unitPrice, price_base_quantity: l.priceBaseQuantity ?? null }).eq("id", l.priceId)
         if (error) throw error
       }
     }
@@ -670,8 +679,10 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
   if (type.calculated) {
     for (const [index, lineId] of lineIds) {
       const l = input.lines[index]
-      if (!(l.id && keptIds.has(l.id))) continue
+      const kept = !!(l.id && keptIds.has(l.id))
       for (const c of l.components) {
+        // a new line only takes the components added on screen: those with an id belong to the line it replaces
+        if (!kept && c.id) continue
         if (c.id && c.changed) {
           const { error } = await supabase.from("price_components").update({ value: c.value, state: c.state }).eq("id", c.id)
           if (error) throw error

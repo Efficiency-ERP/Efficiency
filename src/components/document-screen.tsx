@@ -22,6 +22,10 @@ import {
   LinkedDocuments, StatusBadge, TotalsBox, TransportCard, emptyTransport, transportPatch,
   type DriverOption, type TransportState,
 } from "@/components/document-cards"
+import { CreateArticleDialog, CreateContactDialog } from "@/components/reading-create-dialogs"
+import { ReadingBanners, readingLineWarnings, useDraftReading } from "@/components/reading-draft"
+import { FilesCard, OriginalLayout, useDocumentFiles } from "@/components/reading-files"
+import { matchReadingLines } from "@/lib/ai/reading-lines"
 import { useArticlesStore } from "@/contexts/articles-store"
 import { useContactsStore } from "@/contexts/contacts-store"
 import { useOrganizationSelection } from "@/contexts/organization-context"
@@ -30,7 +34,7 @@ import { DOC_TYPES, docHref, docTypeOf, documentNumber, parseNumber, type DocTyp
 import { isDeliveryInvoiced } from "@/lib/documents/invoicing"
 import { CLOSE_ORDER_CONFIRM } from "@/lib/documents/process"
 import {
-  baseQuantity, emptyLine, lineError, linesFromFull, numText, syncCrates, toDraftLines, type LineState,
+  baseQuantity, emptyLine, isPrinted, keptVat, lineError, linesFromFull, numText, syncCrates, toDraftLines, type LineState,
 } from "@/lib/documents/draft"
 import {
   purchaseVatTaxes, receiptWarnings, receiveRows, shownVat, stampDutyTax, toReceiveLines, vatToSave,
@@ -46,6 +50,7 @@ import {
   issueAndReceiveInvoice, issueCreditNote, issueDocument, issueInvoice, receiveInvoice, saveDelivery, saveDraft,
   type FullDocument, type InvoiceBalance, type InvoiceReceipts, type LinkedDocument,
 } from "@/lib/supabase/documents"
+import { linkSource, unlinkSource, type SourceDocument } from "@/lib/supabase/reading-links"
 import type { ArticlePackaging, ContactTerms, OrganizationArticle, StockBalance } from "@/types/database"
 
 type Loaded = {
@@ -209,6 +214,11 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const [error, setError] = useState<string | null>(loaded.failure?.error ?? null)
   const [movementRefused, setMovementRefused] = useState(loaded.failure?.movement ?? false)
   const [message, setMessage] = useState<string | null>(null)
+  // files of the document, and what was read on them
+  const documentFiles = useDocumentFiles(doc?.id ?? null)
+  const reading = useDraftReading(doc)
+  const [showOriginal, setShowOriginal] = useState(doc?.origin === "ai" && doc.status === "draft")
+  const [creating, setCreating] = useState<{ what: "contact" } | { what: "article"; key: string } | null>(null)
 
   // Unsaved changes: what is on screen against what was loaded.
   const formSnapshot = () => JSON.stringify([
@@ -340,21 +350,32 @@ function DocumentForm({ type, loaded, initial, reload }: {
     }
   }
 
-  const onArticle = (key: string, articleId: string) => {
-    const a = articleOf(articleId)
-    const next = lines.map((l) => (l.key === key
-      ? { ...l, articleId, description: a?.name ?? "", packagingId: null, priceTouched: false, unitPrice: "", vat: null }
-      : l))
+  // A line read from a paper keeps its printed price and VAT.
+  const onArticle = (key: string, articleId: string, name = articleOf(articleId)?.name ?? "") => {
+    const vatTaxIds = new Set(taxes.filter((t) => t.kind === "vat").map((t) => t.id))
+    const next = lines.map((l) => {
+      if (l.key !== key) return l
+      const chosen = { ...l, articleId, free: false, description: name, packagingId: null, priceBase: 1 }
+      return isPrinted(l)
+        ? { ...chosen, vat: keptVat(l, vatTaxIds) }
+        : { ...chosen, priceTouched: false, unitPrice: "", vat: null }
+    })
     applyLines(next)
     const line = next.find((l) => l.key === key)
-    if (line) void refreshPrice(key, articleId, line.quantity, null)
+    if (line && !isPrinted(line)) void refreshPrice(key, articleId, line.quantity, null)
   }
 
   const onPackaging = (key: string, packagingId: string | null) => {
-    const next = lines.map((l) => (l.key === key ? { ...l, packagingId, priceTouched: false } : l))
+    const units = Number(packagings.find((p) => p.id === packagingId)?.units_per_package ?? 1)
+    const next = lines.map((l) => {
+      if (l.key !== key) return l
+      if (isPrinted(l)) return { ...l, packagingId, priceBase: units }
+      // a price given for several units does not survive the change
+      return { ...l, packagingId, priceTouched: false, priceBase: 1, unitPrice: l.priceBase === 1 ? l.unitPrice : "" }
+    })
     applyLines(next, key)
     const line = next.find((l) => l.key === key)
-    if (line?.articleId) void refreshPrice(key, line.articleId, line.quantity, packagingId)
+    if (line?.articleId && !isPrinted(line)) void refreshPrice(key, line.articleId, line.quantity, packagingId)
   }
 
   const onQuantity = (key: string, text: string) => {
@@ -617,6 +638,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
       : option === "deliver" ? "Émettre la facture et le bon de livraison ? Le stock sera mis à jour."
         : option === "restock" ? "Émettre l'avoir et remettre les articles en stock ? Le stock sera mis à jour."
           : `Émettre ce document ? Il ne pourra plus être modifié.${type.kind === "stock" ? " Le stock sera mis à jour." : ""}`
+    if (type.kind === "stock" && lines.some((l) => !l.articleId)) throw new Error("Choisissez un article pour chaque ligne")
     if (!confirm(text)) return
     const savedId = await write()
     try {
@@ -709,6 +731,43 @@ function DocumentForm({ type, loaded, initial, reload }: {
     await reload()
   })
 
+  // Ties the draft to the order or receipt it follows, or unties it; unsaved changes first.
+  const onLink = (source: SourceDocument, linked: boolean) => run(async () => {
+    if (!doc) return
+    if (!linked && (!contactId || source.contact_id !== contactId || source.organization_id !== orgId)) {
+      throw new Error(`Choisissez d'abord le même ${party} que sur le document à relier`)
+    }
+    if (dirty) await write()
+    try {
+      await (linked ? unlinkSource : linkSource)(doc.id, type, source)
+    } catch (err) {
+      await reload(failureOf(err))
+      return
+    }
+    await reload()
+  })
+
+  // ---- reading: doubts on the lines, and what can be created from the paper ----
+
+  const readingWarnings = reading && editable ? readingLineWarnings({
+    result: reading, type, lines, articles, onArticle,
+    onChoose: (key) => patchLine(key, { free: false }),
+    onCreate: (key) => setCreating({ what: "article", key }),
+  }) : {}
+  const lineWarnings = Object.fromEntries(lines.map((l) => [l.key, [...(readingWarnings[l.key] ?? []), ...(warnings[l.key] ?? [])]]))
+
+  const createLine = creating?.what === "article" ? lines.find((l) => l.key === creating.key) : undefined
+  const createMatch = createLine && reading ? matchReadingLines(lines, reading)[lines.indexOf(createLine)] : null
+
+  const onArticleCreated = async (key: string, id: string, name: string) => {
+    const [list, stocked] = await Promise.all([getCatalogue(orgId), getStockedArticleIds()])
+    setCatalogue(list)
+    setStockedIds(stocked)
+    setCreating(null)
+    if (isStockDoc && !stocked.has(id)) setError("Cet article n'est pas stocké : il ne va pas sur ce document")
+    else onArticle(key, id, name)
+  }
+
   const addresses = contact ? customerAddresses(contact) : []
 
   const drivers = useMemo<DriverOption[]>(() => {
@@ -727,355 +786,410 @@ function DocumentForm({ type, loaded, initial, reload }: {
     : type.newLabel
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-2">
-          <h1 className="text-2xl font-bold">{title}</h1>
-          {doc && (
-            <div className="flex gap-2">
-              <StatusBadge doc={doc} />
-              {closed && <Badge variant="secondary">Clôturée</Badge>}
-            </div>
-          )}
-          {isNote && corrected && (
-            <p className="text-sm">
-              Corrige la facture{" "}
-              <Link className="underline hover:no-underline" href={docHref(corrected)}>{documentNumber(corrected)}</Link>
-            </p>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {editable && (
-            <Button onClick={onSave} disabled={busy}>{busy ? "Enregistrement..." : "Enregistrer"}</Button>
-          )}
-          {editable && doc && <Button variant="outline" onClick={() => onIssue()} disabled={busy}>{issueVerb}</Button>}
-          {editable && doc && isInvoice && hasStockedLine && (
-            <Button variant="outline" onClick={() => onIssue("deliver")} disabled={busy}>Émettre et livrer</Button>
-          )}
-          {editable && doc && type.key === "credit_note" && (
-            <Button variant="outline" onClick={() => onIssue("restock")} disabled={busy}>Émettre avec retour en stock</Button>
-          )}
-          {editable && doc && toReceive && (
-            <Button variant="outline" onClick={openReceive} disabled={busy}>Valider et réceptionner</Button>
-          )}
-          {editable && doc && type.key === "purchase_credit_note" && (
-            <Button variant="outline" onClick={() => onIssue("restock")} disabled={busy}>Valider avec retour au fournisseur</Button>
-          )}
-          {editable && doc && <Button variant="outline" onClick={onDelete} disabled={busy}>Supprimer le brouillon</Button>}
-          {doc?.status === "issued" && type.key === "quote" && (
-            <>
-              <Button onClick={() => onDerive(DOC_TYPES.order)} disabled={busy}>Créer la commande</Button>
-              <Button variant="outline" onClick={onInvoice} disabled={busy}>Facturer directement</Button>
-            </>
-          )}
-          {doc?.status === "issued" && type.key === "purchase_quote" && (
-            <>
-              <Button onClick={() => onDerive(DOC_TYPES.purchase_order)} disabled={busy}>Commander</Button>
-              <Button variant="outline" onClick={onInvoice} disabled={busy}>Facturer directement</Button>
-            </>
-          )}
-          {doc?.status === "issued" && type.key === "order" && (
-            <Button
-              onClick={() => onDerive(DOC_TYPES.delivery)}
-              disabled={busy || closed || nothingToDeliver}
-              title={closed ? "Commande clôturée" : undefined}
-            >
-              Créer un bon de livraison
-            </Button>
-          )}
-          {doc?.status === "issued" && type.key === "order" && (
-            <Button variant="outline" onClick={onInvoice} disabled={busy}>Créer la facture</Button>
-          )}
-          {doc?.status === "issued" && type.key === "delivery" && (
-            <>
-              <Button onClick={() => onDerive(DOC_TYPES.client_return)} disabled={busy}>Créer un retour</Button>
-              <Button variant="outline" onClick={() => onDerive(DOC_TYPES.returnable_back)} disabled={busy}>Retour de casiers</Button>
+    <OriginalLayout files={documentFiles.files} open={showOriginal}>
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-2">
+            <h1 className="text-2xl font-bold">{title}</h1>
+            {doc && (
+              <div className="flex gap-2">
+                <StatusBadge doc={doc} />
+                {closed && <Badge variant="secondary">Clôturée</Badge>}
+              </div>
+            )}
+            {isNote && corrected && (
+              <p className="text-sm">
+                Corrige la facture{" "}
+                <Link className="underline hover:no-underline" href={docHref(corrected)}>{documentNumber(corrected)}</Link>
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {editable && (
+              <Button onClick={onSave} disabled={busy}>{busy ? "Enregistrement..." : "Enregistrer"}</Button>
+            )}
+            {editable && doc && <Button variant="outline" onClick={() => onIssue()} disabled={busy}>{issueVerb}</Button>}
+            {editable && doc && isInvoice && hasStockedLine && (
+              <Button variant="outline" onClick={() => onIssue("deliver")} disabled={busy}>Émettre et livrer</Button>
+            )}
+            {editable && doc && type.key === "credit_note" && (
+              <Button variant="outline" onClick={() => onIssue("restock")} disabled={busy}>Émettre avec retour en stock</Button>
+            )}
+            {editable && doc && toReceive && (
+              <Button variant="outline" onClick={openReceive} disabled={busy}>Valider et réceptionner</Button>
+            )}
+            {editable && doc && type.key === "purchase_credit_note" && (
+              <Button variant="outline" onClick={() => onIssue("restock")} disabled={busy}>Valider avec retour au fournisseur</Button>
+            )}
+            {editable && doc && <Button variant="outline" onClick={onDelete} disabled={busy}>Supprimer le brouillon</Button>}
+            {doc?.status === "issued" && type.key === "quote" && (
+              <>
+                <Button onClick={() => onDerive(DOC_TYPES.order)} disabled={busy}>Créer la commande</Button>
+                <Button variant="outline" onClick={onInvoice} disabled={busy}>Facturer directement</Button>
+              </>
+            )}
+            {doc?.status === "issued" && type.key === "purchase_quote" && (
+              <>
+                <Button onClick={() => onDerive(DOC_TYPES.purchase_order)} disabled={busy}>Commander</Button>
+                <Button variant="outline" onClick={onInvoice} disabled={busy}>Facturer directement</Button>
+              </>
+            )}
+            {doc?.status === "issued" && type.key === "order" && (
               <Button
-                variant="outline"
-                onClick={onInvoice}
-                disabled={busy || deliveryInvoiced}
-                title={deliveryInvoiced ? "Déjà facturé" : undefined}
-              >
-                Créer la facture
-              </Button>
-            </>
-          )}
-          {doc?.status === "issued" && type.key === "purchase_order" && (
-            <>
-              <Button
-                onClick={() => onDerive(DOC_TYPES.receipt)}
+                onClick={() => onDerive(DOC_TYPES.delivery)}
                 disabled={busy || closed || nothingToDeliver}
                 title={closed ? "Commande clôturée" : undefined}
               >
-                Réceptionner
+                Créer un bon de livraison
               </Button>
+            )}
+            {doc?.status === "issued" && type.key === "order" && (
               <Button variant="outline" onClick={onInvoice} disabled={busy}>Créer la facture</Button>
-            </>
-          )}
-          {doc?.status === "issued" && type.key === "receipt" && (
-            <>
-              <Button onClick={() => onDerive(DOC_TYPES.supplier_return)} disabled={busy}>Créer un retour</Button>
-              <Button variant="outline" onClick={() => onDerive(DOC_TYPES.supplier_returnable_back)} disabled={busy}>Rendre des casiers</Button>
-              <Button
-                variant="outline"
-                onClick={onInvoice}
-                disabled={busy || deliveryInvoiced}
-                title={deliveryInvoiced ? "Déjà facturé" : undefined}
-              >
-                Créer la facture
+            )}
+            {doc?.status === "issued" && type.key === "delivery" && (
+              <>
+                <Button onClick={() => onDerive(DOC_TYPES.client_return)} disabled={busy}>Créer un retour</Button>
+                <Button variant="outline" onClick={() => onDerive(DOC_TYPES.returnable_back)} disabled={busy}>Retour de casiers</Button>
+                <Button
+                  variant="outline"
+                  onClick={onInvoice}
+                  disabled={busy || deliveryInvoiced}
+                  title={deliveryInvoiced ? "Déjà facturé" : undefined}
+                >
+                  Créer la facture
+                </Button>
+              </>
+            )}
+            {doc?.status === "issued" && type.key === "purchase_order" && (
+              <>
+                <Button
+                  onClick={() => onDerive(DOC_TYPES.receipt)}
+                  disabled={busy || closed || nothingToDeliver}
+                  title={closed ? "Commande clôturée" : undefined}
+                >
+                  Réceptionner
+                </Button>
+                <Button variant="outline" onClick={onInvoice} disabled={busy}>Créer la facture</Button>
+              </>
+            )}
+            {doc?.status === "issued" && type.key === "receipt" && (
+              <>
+                <Button onClick={() => onDerive(DOC_TYPES.supplier_return)} disabled={busy}>Créer un retour</Button>
+                <Button variant="outline" onClick={() => onDerive(DOC_TYPES.supplier_returnable_back)} disabled={busy}>Rendre des casiers</Button>
+                <Button
+                  variant="outline"
+                  onClick={onInvoice}
+                  disabled={busy || deliveryInvoiced}
+                  title={deliveryInvoiced ? "Déjà facturé" : undefined}
+                >
+                  Créer la facture
+                </Button>
+              </>
+            )}
+            {doc?.status === "issued" && toReceive && (
+              <Button onClick={openReceive} disabled={busy}>Réceptionner</Button>
+            )}
+            {doc?.status === "issued" && hasDueDate && (
+              <>
+                <Button onClick={() => onNote("credit_note", createCreditNote)} disabled={busy}>Créer un avoir</Button>
+                <Button variant="outline" onClick={() => onNote("debit_note", createDebitNote)} disabled={busy}>Créer une note de débit</Button>
+              </>
+            )}
+            {canClose && (
+              <Button variant="outline" onClick={() => onClose(true)} disabled={busy}>Clôturer la commande</Button>
+            )}
+            {closed && (
+              <Button variant="outline" onClick={() => onClose(false)} disabled={busy}>Rouvrir la commande</Button>
+            )}
+            {doc?.status === "issued" && (type.kind !== "invoice" || purchase) && (
+              <Button variant="outline" onClick={() => onCancel()} disabled={busy}>Annuler</Button>
+            )}
+            {documentFiles.files.length > 0 && (
+              <Button variant="outline" onClick={() => setShowOriginal((v) => !v)}>
+                {showOriginal ? "Masquer l'original" : "Voir l'original"}
               </Button>
-            </>
-          )}
-          {doc?.status === "issued" && toReceive && (
-            <Button onClick={openReceive} disabled={busy}>Réceptionner</Button>
-          )}
-          {doc?.status === "issued" && hasDueDate && (
-            <>
-              <Button onClick={() => onNote("credit_note", createCreditNote)} disabled={busy}>Créer un avoir</Button>
-              <Button variant="outline" onClick={() => onNote("debit_note", createDebitNote)} disabled={busy}>Créer une note de débit</Button>
-            </>
-          )}
-          {canClose && (
-            <Button variant="outline" onClick={() => onClose(true)} disabled={busy}>Clôturer la commande</Button>
-          )}
-          {closed && (
-            <Button variant="outline" onClick={() => onClose(false)} disabled={busy}>Rouvrir la commande</Button>
-          )}
-          {doc?.status === "issued" && (type.kind !== "invoice" || purchase) && (
-            <Button variant="outline" onClick={() => onCancel()} disabled={busy}>Annuler</Button>
-          )}
-          {doc && !theirPaper && <DocumentPreviewButton id={doc.id} dirty={dirty} />}
-          {doc?.status === "issued" && !theirPaper && (
-            <Button asChild variant="outline"><Link href={`/print/${doc.id}`} target="_blank">Imprimer</Link></Button>
-          )}
+            )}
+            {doc && !theirPaper && <DocumentPreviewButton id={doc.id} dirty={dirty} />}
+            {doc?.status === "issued" && !theirPaper && (
+              <Button asChild variant="outline"><Link href={`/print/${doc.id}`} target="_blank">Imprimer</Link></Button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {error && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-red-50 p-3 text-sm text-red-700">
-          <span>{error}</span>
-          {movementRefused && editable && (
-            <Button size="sm" variant="outline" onClick={() => { onDate(today()); setError(null); setMovementRefused(false) }}>
-              Mettre la date du jour
+        {error && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-red-50 p-3 text-sm text-red-700">
+            <span>{error}</span>
+            {movementRefused && editable && (
+              <Button size="sm" variant="outline" onClick={() => { onDate(today()); setError(null); setMovementRefused(false) }}>
+                Mettre la date du jour
+              </Button>
+            )}
+          </div>
+        )}
+        {message && <div className="rounded-md bg-green-50 p-3 text-sm text-green-700">{message}</div>}
+        {overInvoiced && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+            <span>Facturé plus que {purchase ? "reçu" : "livré"} : créez un avoir pour la différence</span>
+            <Button asChild size="sm" variant="outline">
+              <Link href={docHref({ id: overInvoiced, kind: "invoice", subtype: null, flow: type.flow })}>Voir la facture</Link>
             </Button>
-          )}
-        </div>
-      )}
-      {message && <div className="rounded-md bg-green-50 p-3 text-sm text-green-700">{message}</div>}
-      {overInvoiced && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-          <span>Facturé plus que {purchase ? "reçu" : "livré"} : créez un avoir pour la différence</span>
-          <Button asChild size="sm" variant="outline">
-            <Link href={docHref({ id: overInvoiced, kind: "invoice", subtype: null, flow: type.flow })}>Voir la facture</Link>
-          </Button>
-        </div>
-      )}
-
-      {terms?.status === "watch" && contact && (
-        <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-          <span>{purchase ? "Fournisseur" : "Client"} sous surveillance</span>
-          <Button asChild size="sm" variant="outline"><Link href={`/dashboard/contacts/${contact.id}`}>Voir le {party}</Link></Button>
-        </div>
-      )}
-      {terms?.status === "blocked" && contact && (
-        <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-          <span>{purchase ? "Fournisseur" : "Client"} bloqué</span>
-          <Button asChild size="sm" variant="outline"><Link href={`/dashboard/contacts/${contact.id}`}>Voir le {party}</Link></Button>
-        </div>
-      )}
-      {editable && !contactId && (
-        <div className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-          Choisissez un {party} avant {purchase ? "de valider" : "d'émettre"} le document.
-        </div>
-      )}
-      {isSupplierPaper(type) && (
-        <SupplierWarnings
-          type={type}
-          editable={editable}
-          cancelled={doc?.status === "cancelled"}
-          organizationId={orgId}
-          contactId={contactId}
-          documentId={doc?.id ?? null}
-          externalNumber={externalNumber}
-          checkedNumber={checkedNumber}
-          financials={full?.financials ?? null}
-        />
-      )}
-
-      <Card>
-        <CardHeader><CardTitle>Informations</CardTitle></CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label>Société</Label>
-            {editable && !doc ? (
-              <Select value={orgId || undefined} onValueChange={onOrg}>
-                <SelectTrigger><SelectValue placeholder="Choisir une société" /></SelectTrigger>
-                <SelectContent>
-                  {writable.map((o) => <SelectItem key={o.id} value={o.id}>{organizationName(o)}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            ) : (
-              <div className="text-sm">{organizationName(org)}</div>
-            )}
           </div>
-          <div className="space-y-2">
-            <Label>{purchase ? "Fournisseur" : "Client"}</Label>
-            {editable ? (
-              <Select value={contactId || undefined} onValueChange={onContact}>
-                <SelectTrigger><SelectValue placeholder={`Choisir un ${party}`} /></SelectTrigger>
-                <SelectContent>
-                  {parties.map((c) => <SelectItem key={c.id} value={c.id}>{c.display_name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            ) : (
-              <div className="text-sm">
-                {contact ? <Link className="underline hover:no-underline" href={`/dashboard/contacts/${contact.id}`}>{contact.display_name}</Link> : "-"}
-              </div>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label>Date</Label>
-            {editable ? <Input type="date" value={date} onChange={(e) => onDate(e.target.value)} /> : <div className="text-sm">{date}</div>}
-          </div>
-          {showTerms && (
-            <div className="space-y-2">
-              <Label>Conditions de paiement</Label>
-              {editable
-                ? <Input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} />
-                : <div className="text-sm">{paymentTerms || "-"}</div>}
-            </div>
-          )}
-          {hasDueDate && (
-            <div className="space-y-2">
-              <Label>Échéance</Label>
-              {editable
-                ? <Input type="date" value={dueDate} onChange={(e) => { dueTouched.current = true; setDueDate(e.target.value) }} />
-                : <div className="text-sm">{dueDate || "-"}</div>}
-            </div>
-          )}
-          {isInvoice && (editable || periodStart || periodEnd) && (
-            <div className="space-y-2">
-              <Label>Période de prestation</Label>
-              {editable ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-muted-foreground">du</span>
-                  <Input type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} />
-                  <span className="text-sm text-muted-foreground">au</span>
-                  <Input type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
-                </div>
-              ) : (
-                <div className="text-sm">du {periodStart || "-"} au {periodEnd || "-"}</div>
-              )}
-            </div>
-          )}
-          {purchase && (
-            <PurchaseFields
-              type={type}
-              editable={editable}
-              externalNumber={externalNumber}
-              onExternalNumber={setExternalNumber}
-              onExternalNumberBlur={() => setCheckedNumber(externalNumber)}
-              printedTotal={printedTotal}
-              onPrintedTotal={setPrintedTotal}
-              stamp={isPurchaseInvoice ? { tax: stampTax, checked: stamp, onChange: setStampChoice } : null}
-            />
-          )}
-          {type.key === "order" && (editable || externalNumber) && (
-            <div className="space-y-2">
-              <Label>N° de commande du client</Label>
-              {editable
-                ? <Input value={externalNumber} onChange={(e) => setExternalNumber(e.target.value)} />
-                : <div className="text-sm">{externalNumber}</div>}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+        )}
 
-      {hasTransport && (
-        <TransportCard
-          value={transport}
-          onChange={setTransport}
-          addresses={addresses}
-          drivers={drivers}
-          locked={!editable}
-          canCorrect={doc?.status === "issued"}
-          onSave={doc && !editable ? onSaveTransport : undefined}
-          saving={busy}
-          delivery={doc && !editable ? {
-            deliveredAt: full?.delivery?.delivered_at ?? null,
-            receivedBy: full?.delivery?.received_by ?? null,
-            onConfirm: () => setConfirming(true),
-          } : undefined}
-        />
-      )}
-      {confirming && doc && (
-        <ConfirmDeliveryDialog
-          documentId={doc.id}
-          number={documentNumber(doc)}
-          deliveredAt={full?.delivery?.delivered_at ?? null}
-          receivedBy={full?.delivery?.received_by ?? null}
-          onClose={() => setConfirming(false)}
-          onSaved={async () => { setConfirming(false); await reload() }}
-        />
-      )}
-
-      <Card>
-        <CardHeader><CardTitle>Lignes</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
-          {!orgId && editable && <div className="text-sm text-muted-foreground">Choisissez une société pour ajouter des lignes.</div>}
-          <DocumentLinesTable
+        {terms?.status === "watch" && contact && (
+          <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+            <span>{purchase ? "Fournisseur" : "Client"} sous surveillance</span>
+            <Button asChild size="sm" variant="outline"><Link href={`/dashboard/contacts/${contact.id}`}>Voir le {party}</Link></Button>
+          </div>
+        )}
+        {terms?.status === "blocked" && contact && (
+          <div className="flex items-center justify-between rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+            <span>{purchase ? "Fournisseur" : "Client"} bloqué</span>
+            <Button asChild size="sm" variant="outline"><Link href={`/dashboard/contacts/${contact.id}`}>Voir le {party}</Link></Button>
+          </div>
+        )}
+        {editable && !contactId && (
+          <div className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+            Choisissez un {party} avant {purchase ? "de valider" : "d'émettre"} le document.
+          </div>
+        )}
+        {reading && doc && editable && (
+          <ReadingBanners
+            result={reading}
+            type={type}
+            draftId={doc.id}
+            currency={org?.base_currency ?? "TND"}
+            contactId={contactId}
+            parties={parties}
+            organizations={organizations}
+            links={links}
+            busy={busy}
+            onContact={onContact}
+            onCreateContact={() => setCreating({ what: "contact" })}
+            onLink={(source) => onLink(source, false)}
+            onUnlink={(source) => onLink(source, true)}
+          />
+        )}
+        {isSupplierPaper(type) && (
+          <SupplierWarnings
             type={type}
             editable={editable}
-            lines={lines}
-            articles={articles}
-            packagings={packagings}
-            taxes={taxes}
-            warnings={warnings}
-            progress={progress}
-            closed={closed}
-            vat={vat}
-            onArticle={onArticle}
-            onPackaging={onPackaging}
-            onQuantity={onQuantity}
-            onQuantityBlur={onQuantityBlur}
-            onPrice={(key, text) => patchLine(key, { unitPrice: text, priceTouched: true })}
-            onDescription={(key, text) => patchLine(key, { description: text })}
-            onRemove={onRemove}
-            onComponent={onComponent}
-            onAddDiscount={onAddDiscount}
+            cancelled={doc?.status === "cancelled"}
+            organizationId={orgId}
+            contactId={contactId}
+            documentId={doc?.id ?? null}
+            externalNumber={externalNumber}
+            checkedNumber={checkedNumber}
+            financials={full?.financials ?? null}
           />
-          {editable && (
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" disabled={!orgId} onClick={() => setLines((prev) => [...prev, emptyLine()])}>
-                Ajouter une ligne
-              </Button>
-              {type.calculated && type.kind !== "stock" && (
-                <Button variant="outline" size="sm" disabled={!orgId} onClick={() => setLines((prev) => [...prev, emptyLine(true)])}>
-                  Ajouter une ligne libre
-                </Button>
+        )}
+
+        <Card>
+          <CardHeader><CardTitle>Informations</CardTitle></CardHeader>
+          <CardContent className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Société</Label>
+              {editable && !doc ? (
+                <Select value={orgId || undefined} onValueChange={onOrg}>
+                  <SelectTrigger><SelectValue placeholder="Choisir une société" /></SelectTrigger>
+                  <SelectContent>
+                    {writable.map((o) => <SelectItem key={o.id} value={o.id}>{organizationName(o)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <div className="text-sm">{organizationName(org)}</div>
               )}
             </div>
-          )}
-          {editable && type.calculated && doc && (
-            <p className="text-xs text-muted-foreground">Les montants, remises et taxes sont recalculés à l&apos;enregistrement.</p>
-          )}
-        </CardContent>
-      </Card>
+            <div className="space-y-2">
+              <Label>{purchase ? "Fournisseur" : "Client"}</Label>
+              {editable ? (
+                <Select value={contactId || undefined} onValueChange={onContact}>
+                  <SelectTrigger><SelectValue placeholder={`Choisir un ${party}`} /></SelectTrigger>
+                  <SelectContent>
+                    {parties.map((c) => <SelectItem key={c.id} value={c.id}>{c.display_name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <div className="text-sm">
+                  {contact ? <Link className="underline hover:no-underline" href={`/dashboard/contacts/${contact.id}`}>{contact.display_name}</Link> : "-"}
+                </div>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label>Date</Label>
+              {editable ? <Input type="date" value={date} onChange={(e) => onDate(e.target.value)} /> : <div className="text-sm">{date}</div>}
+            </div>
+            {showTerms && (
+              <div className="space-y-2">
+                <Label>Conditions de paiement</Label>
+                {editable
+                  ? <Input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} />
+                  : <div className="text-sm">{paymentTerms || "-"}</div>}
+              </div>
+            )}
+            {hasDueDate && (
+              <div className="space-y-2">
+                <Label>Échéance</Label>
+                {editable
+                  ? <Input type="date" value={dueDate} onChange={(e) => { dueTouched.current = true; setDueDate(e.target.value) }} />
+                  : <div className="text-sm">{dueDate || "-"}</div>}
+              </div>
+            )}
+            {isInvoice && (editable || periodStart || periodEnd) && (
+              <div className="space-y-2">
+                <Label>Période de prestation</Label>
+                {editable ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-muted-foreground">du</span>
+                    <Input type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} />
+                    <span className="text-sm text-muted-foreground">au</span>
+                    <Input type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
+                  </div>
+                ) : (
+                  <div className="text-sm">du {periodStart || "-"} au {periodEnd || "-"}</div>
+                )}
+              </div>
+            )}
+            {purchase && (
+              <PurchaseFields
+                type={type}
+                editable={editable}
+                externalNumber={externalNumber}
+                onExternalNumber={setExternalNumber}
+                onExternalNumberBlur={() => setCheckedNumber(externalNumber)}
+                printedTotal={printedTotal}
+                onPrintedTotal={setPrintedTotal}
+                stamp={isPurchaseInvoice ? { tax: stampTax, checked: stamp, onChange: setStampChoice } : null}
+              />
+            )}
+            {type.key === "order" && (editable || externalNumber) && (
+              <div className="space-y-2">
+                <Label>N° de commande du client</Label>
+                {editable
+                  ? <Input value={externalNumber} onChange={(e) => setExternalNumber(e.target.value)} />
+                  : <div className="text-sm">{externalNumber}</div>}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
-      {type.calculated && <TotalsBox financials={full?.financials ?? null} components={full?.components ?? []} taxes={taxes} />}
-      {hasDueDate && doc?.status === "issued" && balance && <InvoiceBalanceBox balance={balance} />}
-      {type.key === "credit_note" && editable && balance && <CreditCeilingBox balance={balance} />}
+        {hasTransport && (
+          <TransportCard
+            value={transport}
+            onChange={setTransport}
+            addresses={addresses}
+            drivers={drivers}
+            locked={!editable}
+            canCorrect={doc?.status === "issued"}
+            onSave={doc && !editable ? onSaveTransport : undefined}
+            saving={busy}
+            delivery={doc && !editable ? {
+              deliveredAt: full?.delivery?.delivered_at ?? null,
+              receivedBy: full?.delivery?.received_by ?? null,
+              onConfirm: () => setConfirming(true),
+            } : undefined}
+          />
+        )}
+        {confirming && doc && (
+          <ConfirmDeliveryDialog
+            documentId={doc.id}
+            number={documentNumber(doc)}
+            deliveredAt={full?.delivery?.delivered_at ?? null}
+            receivedBy={full?.delivery?.received_by ?? null}
+            onClose={() => setConfirming(false)}
+            onSaved={async () => { setConfirming(false); await reload() }}
+          />
+        )}
 
-      <LinkedDocuments links={links} />
-      {receive && (
-        <ReceiveDialog
-          issue={receive.issue}
-          rows={receive.rows}
-          busy={busy}
-          onClose={() => { setReceive(null); if (receive.issue) void reload() }}
-          onConfirm={onReceive}
+        <Card>
+          <CardHeader><CardTitle>Lignes</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            {!orgId && editable && <div className="text-sm text-muted-foreground">Choisissez une société pour ajouter des lignes.</div>}
+            <DocumentLinesTable
+              type={type}
+              editable={editable}
+              lines={lines}
+              articles={articles}
+              packagings={packagings}
+              taxes={taxes}
+              warnings={lineWarnings}
+              progress={progress}
+              closed={closed}
+              vat={vat}
+              onArticle={onArticle}
+              onPackaging={onPackaging}
+              onQuantity={onQuantity}
+              onQuantityBlur={onQuantityBlur}
+              onPrice={(key, text) => patchLine(key, { unitPrice: text, priceTouched: true })}
+              onDescription={(key, text) => patchLine(key, { description: text })}
+              onRemove={onRemove}
+              onComponent={onComponent}
+              onAddDiscount={onAddDiscount}
+            />
+            {editable && (
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" disabled={!orgId} onClick={() => setLines((prev) => [...prev, emptyLine()])}>
+                  Ajouter une ligne
+                </Button>
+                {type.calculated && type.kind !== "stock" && (
+                  <Button variant="outline" size="sm" disabled={!orgId} onClick={() => setLines((prev) => [...prev, emptyLine(true)])}>
+                    Ajouter une ligne libre
+                  </Button>
+                )}
+              </div>
+            )}
+            {editable && type.calculated && doc && (
+              <p className="text-xs text-muted-foreground">Les montants, remises et taxes sont recalculés à l&apos;enregistrement.</p>
+            )}
+          </CardContent>
+        </Card>
+
+        {type.calculated && <TotalsBox financials={full?.financials ?? null} components={full?.components ?? []} taxes={taxes} />}
+        {hasDueDate && doc?.status === "issued" && balance && <InvoiceBalanceBox balance={balance} />}
+        {type.key === "credit_note" && editable && balance && <CreditCeilingBox balance={balance} />}
+
+        <LinkedDocuments links={links} />
+        <FilesCard
+          organizationId={orgId}
+          documentId={doc?.id ?? null}
+          files={documentFiles.files}
+          loadError={documentFiles.error}
+          reload={documentFiles.reload}
+          writable={writable.some((o) => o.id === orgId)}
+          deletable={doc?.status === "draft"}
         />
-      )}
-    </div>
+        {creating?.what === "contact" && reading?.document && org && (
+          <CreateContactDialog
+            role={purchase ? "supplier" : "customer"}
+            party={reading.document.issuer}
+            tenantId={org.tenant_id}
+            onClose={() => setCreating(null)}
+            onCreated={(id) => { setCreating(null); onContact(id) }}
+          />
+        )}
+        {createLine && org && (
+          <CreateArticleDialog
+            label={createLine.printedLabel ?? createLine.description}
+            read={createMatch?.read ?? null}
+            pick={createMatch?.decision?.article ?? null}
+            articles={articles}
+            tenantId={org.tenant_id}
+            date={date}
+            onClose={() => setCreating(null)}
+            onChoose={(id) => { setCreating(null); onArticle(createLine.key, id) }}
+            onCreated={(a) => onArticleCreated(createLine.key, a.id, a.name)}
+          />
+        )}
+        {receive && (
+          <ReceiveDialog
+            issue={receive.issue}
+            rows={receive.rows}
+            busy={busy}
+            onClose={() => { setReceive(null); if (receive.issue) void reload() }}
+            onConfirm={onReceive}
+          />
+        )}
+      </div>
+    </OriginalLayout>
   )
 }

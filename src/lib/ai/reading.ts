@@ -1,0 +1,91 @@
+// What a reading of a file gives: the content of ai_readings.result. Written by
+// the server (app/api/ai/read), used by the screens. No imports from the server here.
+import type { DocTypeKey } from "@/lib/documents/kinds"
+
+// Above HIGH the choice is filled in; above MEDIUM it is filled in and marked
+// "à vérifier"; below, it is left empty with suggestions. To adjust on real documents.
+export const HIGH = 0.95
+export const MEDIUM = 0.6
+
+export type ReadableType = Extract<DocTypeKey,
+  "purchase_invoice" | "receipt" | "purchase_quote" | "purchase_credit_note" | "order">
+
+export type ReadingType = ReadableType | "expense" | "other"
+
+// Copied from the paper by the reading model; null = not printed or not readable.
+export type ReadParty = {
+  name: string | null
+  tax_id: string | null
+  phone: string | null
+  email: string | null
+  address: string | null
+}
+
+export type ReadLine = {
+  code: string | null
+  label: string
+  quantity: number | null
+  unit: string | null                // "carton", "kg"... as printed
+  unit_price: number | null          // for one printed unit
+  discount_percent: number | null
+  vat_rate: number | null            // percent
+  amount: number | null
+}
+
+export type ReadDocument = {
+  title: string | null               // "FACTURE", "BON DE LIVRAISON"...
+  issuer: ReadParty
+  recipient: ReadParty
+  number: string | null
+  date: string | null                // YYYY-MM-DD
+  due_date: string | null
+  references: string[]               // other document numbers printed on it (our order, their delivery note)
+  currency: string | null            // ISO code
+  prices_include_vat: boolean | null
+  lines: ReadLine[]
+  total_net: number | null
+  total_vat: number | null
+  stamp_duty: number | null
+  total: number | null               // amount to pay, all taxes included
+}
+
+// A choice among existing records. id null = none fits. `by` says how it was found:
+// the app itself (exact) or the decision model.
+export type ReadPick = {
+  id: string | null
+  probability: number                // 1 when exact
+  by: "exact" | "decision" | "none"
+  suggestions: { id: string; probability: number }[]   // best first, at most 3, never the chosen one
+}
+
+export type LineNature = "goods" | "service" | "crate" | "expense"
+
+export type LineDecision = {
+  nature: { value: LineNature; probability: number } | null   // null when the article is known exactly
+  article: ReadPick
+  packaging: ReadPick                    // of the chosen article; id null = its base unit
+}
+
+export type ReadingCheck =
+  | { code: "line_amount"; line: number }              // quantity × price ≠ amount
+  | { code: "not_in_text"; line: number | null; field: string; value: string }   // a number absent from the PDF's text
+  | { code: "lines_total" }                            // lines ≠ printed net total
+
+export type UnusableReason = "unreadable" | "not_business"
+
+export type ReadingResult = {
+  version: 1
+  unusable: UnusableReason | null
+  type: { value: ReadingType; probability: number } | null
+  issued_by_us: boolean
+  addressed_to: { organization_id: string | null; probability: number } | null   // null = no doubt or not known
+  document: ReadDocument | null      // null when stopped before reading
+  contact: ReadPick
+  lines: LineDecision[]              // same order as document.lines
+  source: ReadPick                       // open order or receipt it seems to follow: a proposal
+  checks: ReadingCheck[]
+}
+
+export type ReadResponse =
+  | { ok: true; reading_id: string; status: "done" | "unusable" }
+  | { ok: false; error: string }     // a sentence in French for the user

@@ -1,6 +1,6 @@
 # AI reading of documents (between slices 4 and 5)
 
-**Status: design approved 28 Dec 2026.** SQL to be shown before it is applied.
+**Status: built, under test on preview (28 Dec 2026).** Not locked. No real document has been read yet.
 Source: V1 model, Review tab "Purchases journey", Schema tab "attachments", "supplier_article_refs", "documents".
 
 ## Principle
@@ -112,7 +112,7 @@ real documents show misread numbers.
 - During the pilot: count only, no limit. The quotas are set from the measured pages and cost.
 - Subscriptions, payment of plans and packs are not part of this slice.
 
-## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (tested locally, NOT applied)
+## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (applied to preview)
 
 - `attachments`: company, document (empty while in "À classer"), path, name, type, size, SHA-256; private bucket; access follows the company.
   DEVIATION: a direct link to the document instead of `target_type` / `target_id`, so the database checks it.
@@ -126,10 +126,29 @@ real documents show misread numbers.
   DEVIATION: no `ambiguous`, `times_confirmed`, `last_seen_at`. The latest confirmed choice wins and the user always checks.
 - Deleting a draft sends its file back to "À classer". Once the document is issued, its file can no longer be deleted.
 
+## As built (differences and details)
+
+- **Scanned PDF** (no text inside): read first, then sorted from what was read, because the decision model takes no PDF.
+- **Limits:** 10 MB per file, 20 pages per PDF. A reading stops after 4 min 30 and is marked failed.
+- **Who creates the draft:** the screen, from the stored reading. If it is closed too early, the file waits in "À classer".
+- **Price per pack:** the printed price is kept, with `price_base_quantity` = units in the pack ("28,800 pour 24 unités").
+- **Printed code equal to one of our own article codes:** a sure match on a customer's order only, never on a supplier's paper.
+- **"Issued by us":** two known tax ids settle it; the model is only asked without them.
+- **Customer order:** when the customer has its own discount, the printed one is not copied, so it is not counted twice.
+- **Other currency:** amounts are kept as printed, with a warning. Nothing is converted.
+- **Receipts:** services and expenses are left out. A line without an article can wait in the draft, not be validated.
+- **Order or receipt followed:** proposed with a button. Linking an invoice to an order also links that order's receipts not yet invoiced.
+- **Settings (Vercel):** `OPENAI_API_KEY` required; `OPENAI_READING_MODEL` optional, to compare models.
+
+## Checks done
+
+- Database: file rules, learning of supplier wordings, credits, access from another account (also on preview's storage);
+  a receipt and an invoice priced per pack, with a printed discount and links to the order.
+- Server and draft functions: automatic checks with a simulated OpenAI. No browser test and no real call yet.
+
 ## To settle
 
-1. The five types above, or supplier invoices first?
-2. An OpenAI API key, added by the owner to Vercel (Preview). Production gets its own at go-live.
-3. 10 to 20 real documents for testing: clear PDFs, phone photos, at least one handwritten and one in Arabic.
-4. Documents are sent to OpenAI: not used for training by default, kept in abuse logs up to 30 days. Pilot clients must
+1. 10 to 20 real documents: clear PDFs, phone photos, at least one handwritten and one in Arabic. Compare the two reading models.
+2. Real cost per page, before setting quotas.
+3. Documents are sent to OpenAI: not used for training by default, kept in abuse logs up to 30 days. Pilot clients must
    agree to it.

@@ -36,6 +36,9 @@ export type LineState = {
   netAmount: number | null
   components: ComponentState[]
   vat: { taxId: string | null; deductible: boolean } | null   // purchases: the VAT chosen on screen
+  printedCode: string | null     // what the other side's paper says
+  printedLabel: string | null
+  priceBase: number              // the price is for this many base units
   snapshot: string               // what was loaded, to save only what changed
   priceSnapshot: string
 }
@@ -49,9 +52,24 @@ export function emptyLine(free = false): LineState {
   return {
     key: newKey(), id: null, priceId: null, origArticleId: null, articleId: null, free,
     description: "", packagingId: null, quantity: "1", unitPrice: "", priceTouched: false,
-    crateOf: null, crateQtyTouched: false, netAmount: null, components: [], vat: null, snapshot: "", priceSnapshot: "",
+    crateOf: null, crateQtyTouched: false, netAmount: null, components: [], vat: null,
+    printedCode: null, printedLabel: null, priceBase: 1, snapshot: "", priceSnapshot: "",
   }
 }
+
+// A line taken from the other side's paper: its printed price and VAT are kept.
+export const isPrinted = (l: LineState) => l.printedCode !== null || l.printedLabel !== null
+
+// A printed line keeps what the paper says when its article changes: the VAT choice it
+// was saved with (the printed discount is carried over on saving, see toDraftLines).
+export function keptVat(l: LineState, vatTaxIds: Set<string>): LineState["vat"] {
+  if (l.vat) return l.vat
+  if (!l.id || l.origArticleId !== l.articleId) return null
+  const saved = l.components.find((c) => c.type === "tax" && c.taxId !== null && vatTaxIds.has(c.taxId))
+  return saved ? { taxId: saved.state === "disabled" ? null : saved.taxId, deductible: saved.deductible } : null
+}
+
+const priceKey = (l: LineState) => `${l.unitPrice}|${l.priceBase}`
 
 const coreSnapshot = (l: LineState, index: number) =>
   [l.articleId, l.description, l.packagingId, parseNumber(l.quantity), index].join("|")
@@ -71,14 +89,18 @@ export function linesFromFull(full: FullDocument, packagings: ArticlePackaging[]
   const lines: LineState[] = full.lines.map((l, index) => {
     const line: LineState = {
       key: newKey(), id: l.id, priceId: l.price?.id ?? null, origArticleId: l.article_id,
-      articleId: l.article_id, free: l.article_id === null, description: l.description,
+      // a stock document only holds articles: a line without one still needs it
+      articleId: l.article_id, free: l.article_id === null && full.doc.kind !== "stock", description: l.description,
       packagingId: l.packaging_id, quantity: numText(l.quantity),
       unitPrice: l.price ? numText(l.price.unit_price) : "", priceTouched: true,
       crateOf: null, crateQtyTouched: true,
       netAmount: l.price?.net_amount === null || l.price?.net_amount === undefined ? null : Number(l.price.net_amount),
-      components: byLine.get(l.id) ?? [], vat: null, snapshot: "", priceSnapshot: l.price ? numText(l.price.unit_price) : "",
+      components: byLine.get(l.id) ?? [], vat: null,
+      printedCode: l.printed_code, printedLabel: l.printed_label,
+      priceBase: Number(l.price?.price_base_quantity ?? 1), snapshot: "", priceSnapshot: "",
     }
     line.snapshot = coreSnapshot(line, index)
+    line.priceSnapshot = l.price ? priceKey(line) : ""
     return line
   })
   // A supplier's crates are different articles from ours: purchases never tie a container line to a line.
@@ -149,7 +171,8 @@ export function lineError(l: LineState): string | null {
   const q = parseNumber(l.quantity)
   if (q === null || q <= 0) return "Chaque ligne doit avoir une quantité supérieure à zéro"
   if (l.free && !l.description.trim()) return "Une ligne libre doit avoir une désignation"
-  if (!l.free && !l.articleId) return "Choisissez un article pour chaque ligne"
+  // a line read from a paper can wait in the draft until its article is chosen
+  if (!l.free && !l.articleId && !l.printedLabel) return "Choisissez un article pour chaque ligne"
   return null
 }
 
@@ -164,7 +187,10 @@ export function toDraftLines(
     priceId: l.priceId,
     origArticleId: l.origArticleId,
     changed: coreSnapshot(l, index) !== l.snapshot,
-    priceChanged: l.unitPrice !== l.priceSnapshot,
+    priceChanged: priceKey(l) !== l.priceSnapshot,
+    printedCode: l.printedCode,
+    printedLabel: l.printedLabel,
+    priceBaseQuantity: l.priceBase === 1 ? null : l.priceBase,
     articleId: l.articleId,
     description: l.articleId ? l.description : l.description.trim(),
     packagingId: l.packagingId,
@@ -173,7 +199,9 @@ export function toDraftLines(
     unitPrice: purchase ? parseNumber(l.unitPrice) : parseNumber(l.unitPrice) ?? 0,
     vat: vatOf(l),
     components: l.components.map((c) => ({
-      id: c.id, type: c.type, code: c.code, method: c.method, value: parseNumber(c.value) ?? 0,
+      // the line is replaced when its article changes: the discount read on the paper goes with the new one
+      id: l.origArticleId !== l.articleId && isPrinted(l) && c.type === "discount" && c.code === "REMISE" ? null : c.id,
+      type: c.type, code: c.code, method: c.method, value: parseNumber(c.value) ?? 0,
       state: c.state, changed: c.value !== c.origValue || c.state !== c.origState,
     })),
   }))

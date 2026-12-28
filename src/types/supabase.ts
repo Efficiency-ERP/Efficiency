@@ -14,6 +14,74 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_readings: {
+        Row: {
+          attachment_id: string | null
+          created_at: string
+          created_by: string | null
+          credits: number
+          error: string | null
+          id: string
+          organization_id: string
+          pages: number
+          result: Json | null
+          status: string
+          updated_at: string
+          usage: Json | null
+        }
+        ComputedFields: never
+        Insert: {
+          attachment_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          credits?: number
+          error?: string | null
+          id?: string
+          organization_id: string
+          pages: number
+          result?: Json | null
+          status?: string
+          updated_at?: string
+          usage?: Json | null
+        }
+        Update: {
+          attachment_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          credits?: number
+          error?: string | null
+          id?: string
+          organization_id?: string
+          pages?: number
+          result?: Json | null
+          status?: string
+          updated_at?: string
+          usage?: Json | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ai_readings_attachment_id_fkey"
+            columns: ["attachment_id"]
+            isOneToOne: false
+            referencedRelation: "attachments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ai_readings_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ai_readings_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       article_barcodes: {
         Row: {
           article_id: string
@@ -447,6 +515,71 @@ export type Database = {
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      attachments: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          document_id: string | null
+          file_name: string
+          id: string
+          mime_type: string
+          organization_id: string
+          sha256: string
+          size_bytes: number
+          storage_path: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          document_id?: string | null
+          file_name: string
+          id?: string
+          mime_type: string
+          organization_id: string
+          sha256: string
+          size_bytes: number
+          storage_path: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          document_id?: string | null
+          file_name?: string
+          id?: string
+          mime_type?: string
+          organization_id?: string
+          sha256?: string
+          size_bytes?: number
+          storage_path?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "attachments_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attachments_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "documents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attachments_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
         ]
@@ -910,6 +1043,8 @@ export type Database = {
           id: string
           packaging_id: string | null
           position: number
+          printed_code: string | null
+          printed_label: string | null
           quantity: number
           unit_id: string | null
           updated_at: string
@@ -926,6 +1061,8 @@ export type Database = {
           id?: string
           packaging_id?: string | null
           position?: number
+          printed_code?: string | null
+          printed_label?: string | null
           quantity: number
           unit_id?: string | null
           updated_at?: string
@@ -941,6 +1078,8 @@ export type Database = {
           id?: string
           packaging_id?: string | null
           position?: number
+          printed_code?: string | null
+          printed_label?: string | null
           quantity?: number
           unit_id?: string | null
           updated_at?: string
@@ -1129,6 +1268,7 @@ export type Database = {
           kind: string
           number: string | null
           organization_id: string
+          origin: string
           series_id: string | null
           service_period_end: string | null
           service_period_start: string | null
@@ -1151,6 +1291,7 @@ export type Database = {
           kind: string
           number?: string | null
           organization_id: string
+          origin?: string
           series_id?: string | null
           service_period_end?: string | null
           service_period_start?: string | null
@@ -1172,6 +1313,7 @@ export type Database = {
           kind?: string
           number?: string | null
           organization_id?: string
+          origin?: string
           series_id?: string | null
           service_period_end?: string | null
           service_period_start?: string | null
@@ -2033,6 +2175,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           id: string
+          normalized_label: string | null
           raw_label: string | null
           supplier_code: string | null
           supplier_id: string
@@ -2045,6 +2188,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          normalized_label?: never
           raw_label?: string | null
           supplier_code?: string | null
           supplier_id: string
@@ -2056,6 +2200,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          normalized_label?: never
           raw_label?: string | null
           supplier_code?: string | null
           supplier_id?: string

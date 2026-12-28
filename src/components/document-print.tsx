@@ -130,6 +130,13 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
         : "Arrêté le présent document à la somme de"
   const taxOf = (taxId: string | null) => taxes.find((t) => t.id === taxId)
 
+  // several references per article: the most recently updated one that has a code
+  const refOf = (articleId: string | null) => {
+    const own = supplierRefs.filter((r) => r.article_id === articleId)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    return own.find((r) => r.supplier_code) ?? own[0]
+  }
+
   const lines = full.lines.map((l) => {
     const comps = full.components.filter((c) => c.line_id === l.id && c.state !== "disabled")
     const discounts = comps.filter((c) => c.type === "discount")
@@ -139,7 +146,7 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       : formatAmount(discounts.reduce((s, c) => s + Math.abs(Number(c.computed_amount)), 0))
     return {
       line: l,
-      ref: supplierRefs.find((r) => r.article_id === l.article_id),
+      ref: refOf(l.article_id),
       packaging: packagings.find((p) => p.id === l.packaging_id),
       discount,
       vatRate: vat ? `${Number(vat.value)} %` : "",
@@ -222,7 +229,14 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       <td className={cell}>{ref?.raw_label || line.description}</td>
       <td className={cell}>{packaging ? `${packaging.name} (${Number(packaging.units_per_package)})` : ""}</td>
       <td className={`${cell} text-right`}>{Number(line.quantity)}</td>
-      {type.priced && <td className={`${cell} text-right`}>{line.price ? formatAmount(line.price.unit_price) : ""}</td>}
+      {type.priced && (
+        <td className={`${cell} text-right`}>
+          {line.price ? formatAmount(line.price.unit_price) : ""}
+          {Number(line.price?.price_base_quantity ?? 1) !== 1 && (
+            <div className="text-xs">pour {Number(line.price?.price_base_quantity)} unités</div>
+          )}
+        </td>
+      )}
       {calculated && <td className={`${cell} text-right`}>{discount}</td>}
       {calculated && <td className={`${cell} text-right`}>{line.price?.net_amount != null ? formatAmount(line.price.net_amount) : ""}</td>}
       {calculated && <td className={`${cell} text-right`}>{vatRate}</td>}

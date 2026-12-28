@@ -1,8 +1,8 @@
 import { createClient } from "@/lib/supabase/client"
 import type { SupplierArticleRef } from "@/types/database"
 
-// A supplier's own code and wording for an article (one per supplier and article),
-// printed on our orders to that supplier.
+// A supplier's own codes and wordings for an article (several per supplier and article:
+// they are also learned from validated documents). Printed on our orders to that supplier.
 
 export async function getArticleSupplierRefs(articleId: string): Promise<SupplierArticleRef[]> {
   const { data, error } = await createClient()
