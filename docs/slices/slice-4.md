@@ -1,6 +1,8 @@
 # Slice 4 — purchases: supplier orders, receipts, supplier invoices, returns
 
-**Status: UNDER TEST on preview.** Design approved 28 Dec 2026.
+**Status: LOCKED (28 Dec 2026).** Approved after testing on preview, merged into `dev`. Production stays empty until go-live.
+A change to it is a new migration in the slice that needs it, listed here under "Changes after lock".
+Pull request: https://github.com/Efficiency-ERP/Efficiency/pull/11
 Database: one migration, `supabase/migrations/20261228120000_v1_slice4.sql`, applied to preview (recorded as 20261228103658), identical to the file.
 Source: V1 model, Review tab "Purchases journey", Schema tab "Documents", worked example 4.
 
