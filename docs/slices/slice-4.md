@@ -1,7 +1,7 @@
 # Slice 4 — purchases: supplier orders, receipts, supplier invoices, returns
 
-**Status: MIGRATION DRAFTED, not applied.** Design approved 28 Dec 2026.
-Database: one migration, `supabase/migrations/20261228120000_v1_slice4.sql`, tested on a local Postgres only.
+**Status: UNDER TEST on preview.** Design approved 28 Dec 2026.
+Database: one migration, `supabase/migrations/20261228120000_v1_slice4.sql`, applied to preview (recorded as 20261228103658), identical to the file.
 Source: V1 model, Review tab "Purchases journey", Schema tab "Documents", worked example 4.
 
 ## Scope
