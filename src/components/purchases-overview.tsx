@@ -17,12 +17,13 @@ import { loadPurchaseProcess } from "@/lib/supabase/documents"
 
 const PIPELINE: { stage: PurchaseStage; label: string }[] = [
   { stage: "draft", label: "Brouillons" },
+  { stage: "quote", label: "Devis en attente" },
   { stage: "receive", label: "À recevoir" },
   { stage: "confirm", label: "Réception à confirmer" },
   { stage: "invoice", label: "Facture attendue" },
   { stage: "pay", label: "À payer" },
   { stage: "done", label: "Terminé" },
-  { stage: "lost", label: "Annulés" },
+  { stage: "lost", label: "Perdus" },
 ]
 
 const OTHER = "Chez le fournisseur"
@@ -65,13 +66,13 @@ export function PurchasesOverview() {
   [affaires, stage])
 
   const showCompany = selectedOrgId === "all" && organizations.length > 1
-  const columns = 6 + (showCompany ? 1 : 0)
+  const columns = 7 + (showCompany ? 1 : 0)
 
   return (
     <div className="space-y-4">
       <SectionTabs tabs={PURCHASING_TABS} />
       <h1 className="text-2xl font-bold">Achats</h1>
-      <PipelineBar boxes={pipeline} selected={stage} onSelect={setStage} className="lg:grid-cols-7" />
+      <PipelineBar boxes={pipeline} selected={stage} onSelect={setStage} className="lg:grid-cols-8" />
       {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}
       {actionError && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{actionError}</div>}
       {data === null && !error ? <div className="text-muted-foreground">Chargement...</div> : (
@@ -81,6 +82,7 @@ export function PurchasesOverview() {
               <TableRow>
                 <TableHead>Fournisseur</TableHead>
                 {showCompany && <TableHead>Société</TableHead>}
+                <TableHead>Devis</TableHead>
                 <TableHead>Commande</TableHead>
                 <TableHead>Réception</TableHead>
                 <TableHead>Facture</TableHead>
@@ -99,6 +101,7 @@ export function PurchasesOverview() {
                     {showCompany && (
                       <TableCell>{organizationName(organizations.find((o) => o.id === a.organizationId))}</TableCell>
                     )}
+                    <TableCell><DocumentsCell docs={a.quotes} /></TableCell>
                     <TableCell><DocumentsCell docs={a.orders} /></TableCell>
                     <TableCell><ReceiptCell a={a} /></TableCell>
                     <TableCell>

@@ -31,7 +31,7 @@ export function DocumentList({ title, types, creatable = types }: { title: strin
   const mixed = types.length > 1
   const purchase = types[0].flow === "purchase"
   const withDueDate = types.some((t) => t.key === "invoice" || t.key === "purchase_invoice")
-  const withSupplierNumber = types.some((t) => t.key === "receipt" || t.key === "purchase_invoice")
+  const withSupplierNumber = types.some((t) => t.key === "purchase_quote" || t.key === "receipt" || t.key === "purchase_invoice")
 
   useEffect(() => {
     let cancelled = false

@@ -453,15 +453,12 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export const daysBetween = (from: string, to: string) =>
   Math.max(0, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS))
 
-// An issued quote with no live order: we wait for the customer.
+// An issued quote with no live order or direct invoice: we wait for the customer.
 const awaitingClientRule: FlagRule = (a, ctx) =>
   a.quotes.filter((q) => q.status === "issued").flatMap((q) => {
-    const hasOrder = a.links.some((l) => {
-      if (l.type !== "derived_from" || l.toId !== q.id) return false
-      const order = a.orders.find((o) => o.id === l.fromId)
-      return !!order && order.status !== "cancelled"
-    })
-    if (hasOrder) return []
+    const followed = a.links.some((l) => l.type === "derived_from" && l.toId === q.id
+      && [...a.orders, ...a.invoices].some((d) => d.id === l.fromId && d.status !== "cancelled"))
+    if (followed) return []
     const days = daysBetween(q.date, ctx.today)
     return [{
       key: "awaiting_client" as const,

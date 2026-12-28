@@ -1,4 +1,4 @@
-// The purchase overview ("Achats"): supplier orders, receipts, returns and invoices grouped
+// The purchase overview ("Achats"): supplier quotes, orders, receipts, returns and invoices grouped
 // into affaires by their links, each with flags telling what is pending. Pure, like
 // process.ts whose flags and helpers it shares.
 import { DOC_TYPES, docHref, docTypeOf, documentNumber } from "@/lib/documents/kinds"
@@ -8,13 +8,14 @@ import {
   type CrateAccounts, type Flag, type FlagAction, type Owner, type ProcessDocument, type ProcessInput, type ProcessLine, type ProcessLink,
 } from "@/lib/documents/process"
 
-export type PurchaseStage = "draft" | "receive" | "confirm" | "invoice" | "pay" | "done" | "lost"
+export type PurchaseStage = "draft" | "quote" | "receive" | "confirm" | "invoice" | "pay" | "done" | "lost"
 
 export type PurchaseAffaire = {
   id: string
   documents: ProcessDocument[]               // in date order
   organizationId: string
   contactName: string
+  quotes: ProcessDocument[]
   orders: ProcessDocument[]
   receipts: ProcessDocument[]
   returns: ProcessDocument[]                 // goods and crates sent back
@@ -67,6 +68,7 @@ export function groupPurchases(input: ProcessInput, today: string): PurchaseAffa
 }
 
 function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], ctx: Context): PurchaseAffaire {
+  const quotes = documents.filter((d) => d.kind === "quote")
   const orders = documents.filter((d) => d.kind === "order")
   const receipts = documents.filter((d) => isStock(d, "receipt"))
   const returns = documents.filter((d) => isStock(d, "supplier_return") || isStock(d, "returnable_back"))
@@ -78,15 +80,15 @@ function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], ctx: C
     documents,
     organizationId: documents[0].organizationId,
     contactName: documents.find((d) => d.contactName)?.contactName ?? "",
-    orders, receipts, returns, invoices, notes, links,
-    amount: amountOf({ orders, receipts, invoices, notes }),
+    quotes, orders, receipts, returns, invoices, notes, links,
+    amount: amountOf({ quotes, orders, receipts, invoices, notes }),
     linesToReceive: 0, orderLinesTotal: 0,
     cancelActions: [], flags: [], stage: "draft", owner: null,
   }
   const progress = orderReceipts(a, ctx)
   a.linesToReceive = progress.reduce((s, p) => s + p.remaining, 0)
   a.orderLinesTotal = progress.reduce((s, p) => s + p.total, 0)
-  a.flags = withClosingFlag(FLAG_RULES.flatMap((rule) => rule(a, ctx)), { documents, quotes: [], orders })
+  a.flags = withClosingFlag(FLAG_RULES.flatMap((rule) => rule(a, ctx)), { documents, quotes, orders })
   a.cancelActions = cancelActions(a, ctx)
   a.stage = stageOf(a)
   a.owner = a.stage === "done" || a.stage === "lost" ? null : a.flags[0]?.owner ?? null
@@ -94,8 +96,8 @@ function buildAffaire(documents: ProcessDocument[], links: ProcessLink[], ctx: C
 }
 
 // Issued invoices (with their notes) say what the affaire is worth; before them, the orders,
-// else the receipts; a note without an invoice stands for itself.
-function amountOf(a: Pick<PurchaseAffaire, "orders" | "receipts" | "invoices" | "notes">): number | null {
+// else the receipts, else the quotes; a note without an invoice stands for itself.
+function amountOf(a: Pick<PurchaseAffaire, "quotes" | "orders" | "receipts" | "invoices" | "notes">): number | null {
   const sum = (docs: ProcessDocument[]) => {
     const totals = docs.map((d) => d.total).filter((t): t is number => t !== null)
     return totals.length > 0 ? totals.reduce((s, t) => s + t, 0) : null
@@ -109,7 +111,7 @@ function amountOf(a: Pick<PurchaseAffaire, "orders" | "receipts" | "invoices" | 
   }
   const liveOrders = a.orders.filter((d) => d.status !== "cancelled")
   const live = (docs: ProcessDocument[]) => docs.filter((d) => d.status !== "cancelled")
-  const other = sum([liveOrders, live(a.receipts), live(a.invoices)].find((docs) => docs.length > 0) ?? [])
+  const other = sum([liveOrders, live(a.receipts), live(a.quotes), live(a.invoices)].find((docs) => docs.length > 0) ?? [])
   return other ?? (a.notes.some((n) => n.status === "issued") ? noteTotal : null)
 }
 
@@ -262,6 +264,29 @@ const payRule: FlagRule = (a, ctx) =>
     }
   })
 
+// An issued quote with no live order or invoice made from it: ours to decide.
+const awaitingRule: FlagRule = (a, ctx) =>
+  a.quotes.filter((q) => q.status === "issued").flatMap((q) => {
+    const followed = a.links.some((l) => l.type === "derived_from" && l.toId === q.id
+      && [...a.orders, ...a.invoices].some((d) => d.id === l.fromId && d.status !== "cancelled"))
+    if (followed) return []
+    const days = daysBetween(q.date, ctx.today)
+    return [{
+      key: "awaiting_client" as const,
+      label: "Devis à décider",
+      detail: days === 0 ? "aujourd'hui" : `depuis ${days} j`,
+      tone: "blue" as const,
+      owner: "us" as const,
+      actions: [
+        { kind: "derive" as const, label: "Commander", sourceId: q.id, target: DOC_TYPES.purchase_order },
+        {
+          kind: "cancel" as const, label: "Refusé", documentId: q.id,
+          confirm: "Refuser ce devis ? Il sera clos comme perdu.",
+        },
+      ],
+    }]
+  })
+
 // Crates of the supplier still with us from this affaire. The return is one draft for the
 // supplier's whole account, as in sales.
 const cratesRule: FlagRule = (a, ctx) => {
@@ -286,7 +311,7 @@ const cratesRule: FlagRule = (a, ctx) => {
   }]
 }
 
-const FLAG_RULES: FlagRule[] = [draftRule, receiveRule, confirmReceiptRule, invoiceRule, payRule, cratesRule]
+const FLAG_RULES: FlagRule[] = [draftRule, receiveRule, confirmReceiptRule, invoiceRule, payRule, awaitingRule, cratesRule]
 
 // An order without a receipt, receipts no invoice covers, invoices without notes.
 function cancelActions(a: PurchaseAffaire, ctx: Context): FlagAction[] {
@@ -323,6 +348,7 @@ function stageOf(a: Pick<PurchaseAffaire, "documents" | "flags">): PurchaseStage
   if (has("confirm_delivery")) return "confirm"
   if (has("invoice")) return "invoice"
   if (has("pay")) return "pay"
+  if (has("awaiting_client")) return "quote"
   if (has("draft")) return "draft"
   return "done"
 }

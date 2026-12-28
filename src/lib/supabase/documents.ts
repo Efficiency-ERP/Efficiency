@@ -230,7 +230,7 @@ export type InvoiceSource = {
 }
 
 // What one company can invoice with one contact: the issued quotes, orders and delivery
-// notes of a customer, or the issued orders and receipts of a supplier.
+// notes of a customer, or the issued quotes, orders and receipts of a supplier.
 export async function listInvoiceSources(organizationId: string, contactId: string, flow: "sale" | "purchase"): Promise<InvoiceSource[]> {
   const { data, error } = await createClient()
     .from("documents")
@@ -241,7 +241,7 @@ export async function listInvoiceSources(organizationId: string, contactId: stri
     .eq("flow", flow)
     .or(flow === "sale"
       ? "kind.in.(quote,order),and(kind.eq.stock,subtype.eq.delivery)"
-      : "kind.eq.order,and(kind.eq.stock,subtype.eq.receipt)")
+      : "kind.in.(quote,order),and(kind.eq.stock,subtype.eq.receipt)")
     .order("date", { ascending: false })
     .order("created_at", { ascending: false })
   if (error) throw error
@@ -523,7 +523,7 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
 
   // Header fields that only some types have.
   const extra: { external_number?: string | null; service_period_start?: string | null; service_period_end?: string | null } = {}
-  if (["order", "receipt", "purchase_invoice", "purchase_credit_note", "purchase_debit_note"].includes(type.key)) {
+  if (["order", "purchase_quote", "receipt", "purchase_invoice", "purchase_credit_note", "purchase_debit_note"].includes(type.key)) {
     extra.external_number = input.externalNumber
   }
   if (type.key === "invoice") {

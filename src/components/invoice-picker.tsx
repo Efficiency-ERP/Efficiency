@@ -1,7 +1,7 @@
 "use client"
 
 // "Nouvelle facture": pick a company and a contact, then what to invoice. Sales: orders,
-// delivery notes, or quotes for a direct invoice. Purchases: orders and receipts.
+// delivery notes, or quotes for a direct invoice. Purchases: orders, receipts, or quotes.
 // The database builds the invoice.
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
@@ -166,7 +166,7 @@ export function InvoicePicker({ flow = "sale" }: { flow?: "sale" | "purchase" })
           {orders.length === 0 && deliveries.length === 0 && (
             <div className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
               {purchase
-                ? "Aucune commande envoyée ni réception pour ce fournisseur. Vous pouvez créer une facture vide."
+                ? "Aucune commande envoyée ni réception pour ce fournisseur. Vous pouvez facturer un devis directement ou créer une facture vide."
                 : "Aucune commande ni aucun bon de livraison émis pour ce client. Vous pouvez facturer un devis directement ou créer une facture vide."}
             </div>
           )}

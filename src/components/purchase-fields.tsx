@@ -12,6 +12,7 @@ import { findSupplierInvoice } from "@/lib/supabase/documents"
 import type { DocumentFinancials, Tax } from "@/types/database"
 
 const EXTERNAL_LABELS: Partial<Record<DocType["key"], string>> = {
+  purchase_quote: "N° du devis fournisseur",
   receipt: "N° du bon de livraison fournisseur",
   purchase_invoice: "N° de facture du fournisseur",
   purchase_credit_note: "N° de l'avoir du fournisseur",

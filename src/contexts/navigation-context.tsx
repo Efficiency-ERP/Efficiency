@@ -26,7 +26,7 @@ const NavigationContext = createContext<NavigationContextType | undefined>(undef
 
 // Each of Sales/Purchasing/Articles is one sidebar row landing on its first
 // tab; the sibling pages within it (Quotes/Orders/Deliveries/Returns/Crates under
-// Sales, Orders/Receipts/Invoices/Returns/Crates under Purchasing, Prices/Categories under
+// Sales, Quotes/Orders/Receipts/Invoices/Returns/Crates under Purchasing, Prices/Categories under
 // Articles) are reached via the SectionTabs strip at the top of each page,
 // not as separate sidebar entries. Sales invoices are a Ventes tab; supplier
 // invoices are an Achats tab.
@@ -49,7 +49,7 @@ const allNavigationItems: NavigationItem[] = [
     url: "/dashboard/purchasing",
     icon: ShoppingCart,
     activePaths: [
-      "/dashboard/orders", "/dashboard/receipts", "/dashboard/supplier-invoices", "/dashboard/supplier-returns",
+      "/dashboard/supplier-quotes", "/dashboard/orders", "/dashboard/receipts", "/dashboard/supplier-invoices", "/dashboard/supplier-returns",
       "/dashboard/supplier-returnables",
     ],
   },
@@ -116,6 +116,9 @@ function generateBreadcrumbs(path: string): Array<{ label: string; href: string;
   } else if (pathSegments.includes("returns")) {
     breadcrumbs.push({ label: "Ventes", href: "/dashboard/sales", isLast: false })
     breadcrumbs.push({ label: "Retours", href: "/dashboard/returns", isLast: true })
+  } else if (pathSegments.includes("supplier-quotes")) {
+    breadcrumbs.push({ label: "Achats", href: "/dashboard/purchasing", isLast: false })
+    breadcrumbs.push({ label: "Devis", href: "/dashboard/supplier-quotes", isLast: true })
   } else if (pathSegments.includes("orders")) {
     breadcrumbs.push({ label: "Achats", href: "/dashboard/purchasing", isLast: false })
     breadcrumbs.push({ label: "Commandes", href: "/dashboard/orders", isLast: true })

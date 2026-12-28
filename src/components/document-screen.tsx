@@ -219,6 +219,8 @@ function DocumentForm({ type, loaded, initial, reload }: {
   const isNote = type.kind === "invoice" && type.subtype !== null
   const purchase = type.flow === "purchase"
   const isPurchaseInvoice = type.key === "purchase_invoice"
+  // a supplier's quote, invoice or note is their paper: nothing of ours to print
+  const theirPaper = type.key === "purchase_quote" || isSupplierPaper(type)
   const hasDueDate = isInvoice || isPurchaseInvoice
   const showTerms = type.calculated && type.key !== "receipt" && !isPurchaseInvoice
   const issueVerb = purchase ? "Valider" : "Émettre"
@@ -743,6 +745,12 @@ function DocumentForm({ type, loaded, initial, reload }: {
               <Button variant="outline" onClick={onInvoice} disabled={busy}>Facturer directement</Button>
             </>
           )}
+          {doc?.status === "issued" && type.key === "purchase_quote" && (
+            <>
+              <Button onClick={() => onDerive(DOC_TYPES.purchase_order)} disabled={busy}>Commander</Button>
+              <Button variant="outline" onClick={onInvoice} disabled={busy}>Facturer directement</Button>
+            </>
+          )}
           {doc?.status === "issued" && type.key === "order" && (
             <Button onClick={() => onDerive(DOC_TYPES.delivery)} disabled={busy || nothingToDeliver}>Créer un bon de livraison</Button>
           )}
@@ -795,9 +803,8 @@ function DocumentForm({ type, loaded, initial, reload }: {
           {doc?.status === "issued" && (type.kind !== "invoice" || purchase) && (
             <Button variant="outline" onClick={() => onCancel()} disabled={busy}>Annuler</Button>
           )}
-          {/* a supplier's invoice or note is their paper: nothing of ours to print */}
-          {doc && !isSupplierPaper(type) && <DocumentPreviewButton id={doc.id} dirty={dirty} />}
-          {doc?.status === "issued" && !isSupplierPaper(type) && (
+          {doc && !theirPaper && <DocumentPreviewButton id={doc.id} dirty={dirty} />}
+          {doc?.status === "issued" && !theirPaper && (
             <Button asChild variant="outline"><Link href={`/print/${doc.id}`} target="_blank">Imprimer</Link></Button>
           )}
         </div>

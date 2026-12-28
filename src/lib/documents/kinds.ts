@@ -5,7 +5,7 @@ import type { Document } from "@/types/database"
 
 export type DocTypeKey = "quote" | "order" | "delivery" | "client_return" | "returnable_back" | "correction"
   | "invoice" | "credit_note" | "debit_note"
-  | "purchase_order" | "receipt" | "supplier_return" | "supplier_returnable_back"
+  | "purchase_quote" | "purchase_order" | "receipt" | "supplier_return" | "supplier_returnable_back"
   | "purchase_invoice" | "purchase_credit_note" | "purchase_debit_note"
 
 export type DocType = {
@@ -69,6 +69,11 @@ export const DOC_TYPES: Record<DocTypeKey, DocType> = {
     title: "Notes de débit", singular: "Note de débit", newLabel: "Nouvelle note de débit",
     calculated: true, priced: true, issuedLabel: "Émise",
   },
+  purchase_quote: {
+    key: "purchase_quote", kind: "quote", subtype: null, flow: "purchase", route: "/dashboard/supplier-quotes",
+    title: "Devis fournisseurs", singular: "Devis fournisseur", newLabel: "Nouveau devis",
+    calculated: true, priced: true, issuedLabel: "Reçu",
+  },
   purchase_order: {
     key: "purchase_order", kind: "order", subtype: null, flow: "purchase", route: "/dashboard/orders",
     title: "Commandes fournisseurs", singular: "Commande fournisseur", newLabel: "Nouvelle commande",
@@ -108,7 +113,7 @@ export const DOC_TYPES: Record<DocTypeKey, DocType> = {
 
 export function docTypeOf(d: Pick<Document, "kind" | "subtype" | "flow">): DocType {
   const purchase = d.flow === "purchase"
-  if (d.kind === "quote") return DOC_TYPES.quote
+  if (d.kind === "quote") return purchase ? DOC_TYPES.purchase_quote : DOC_TYPES.quote
   if (d.kind === "order") return purchase ? DOC_TYPES.purchase_order : DOC_TYPES.order
   if (d.kind === "invoice") {
     if (d.subtype === "credit_note") return purchase ? DOC_TYPES.purchase_credit_note : DOC_TYPES.credit_note
