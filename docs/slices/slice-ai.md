@@ -29,24 +29,37 @@ Not here: expenses and fixed assets (with the expenses slice), bank statements, 
 | 3. Match exactly | App | Contact by tax ID; article by the supplier's code, then by wording already confirmed. No AI |
 | 4. Decide | OpenAI Decisions API | Only what step 3 left open, in one request: a list of closed questions, each with a probability |
 | 5. Check | App | Quantity x price = line amount; lines = printed total; duplicate supplier number |
-| 6. Draft | App | Draft filled in, original beside it, doubtful values marked |
+| 6. Draft | App | Draft filled in (or the file goes to "À classer"), original beside it, doubtful values marked |
 | 7. Validate | User | Corrects and validates. The app remembers the supplier's code and wording, so step 4 has less to do next time |
 
 "Lire un document" is on Achats and Ventes: PDF or photo, from the computer or the phone's camera; several files at once,
-one draft per file. Any document can also receive a file by hand, without reading.
+one draft per usable file. Any document can also receive a file by hand, without reading.
 
-## Questions given to the decision model
+## Questions, in order
 
-| Question | Kind | Possible answers |
-|---|---|---|
-| What is this document? | choice | the five types, "autre" |
-| Which contact is it? | choice | closest contacts, "aucun" |
-| Which article is this line? (one per line) | choice | closest articles, "aucun" |
-| Is this line goods, a service or a returnable crate? | choice | the three |
-| Which open order or receipt does it follow? | choice | that contact's open ones, "aucun" |
-| Is it addressed to this company? | predicate | probability |
+| # | Question | Answered by | Result |
+|---|---|---|---|
+| 1 | Is it usable? | Decision: business document, unreadable, not a business document | Unusable: no draft, the file waits in "À classer" with the reason |
+| 2 | Who issued it, us or them? | App: our tax ID as seller or buyer; else decision | Issued by us: warning, probably already in the app |
+| 3 | What is it? | Decision: the five types, ticket or expense, contract or other | Chooses the draft, or "À classer" |
+| 4 | Is it for this company? | App: tax ID; else decision (probability) | Warning, with the account's other company if it matches |
+| 5 | Which contact? | App: tax ID; else decision among the closest, or "aucun" | "Aucun": "Créer le fournisseur" (or client), filled in |
+| 6 | What is each line? | Decision: goods, service, crate, expense | Decides whether an article is needed at all |
+| 7 | Which article? | App: code, known wording; else decision among the closest, or "aucun" | "Aucun": the choices below |
+| 8 | Which open order or receipt? | Decision among that contact's open ones, or "aucun" | Proposed, never linked alone |
 
-"Aucun" is always offered, so the model is never forced to pick a wrong article.
+"Aucun" is always offered, so the model is never forced to pick a wrong answer.
+
+**Unknown article:** "Créer l'article" (name, unit, VAT and price filled in, closest existing articles shown first to avoid
+duplicates), "Choisir un article", or "Garder en texte" for something bought once. Contacts and articles are never created
+without a click.
+
+**Tickets and small expenses** (restaurant, fuel, taxi, supplies): recognised and read (merchant, date, total, VAT), then
+kept in "À classer" as "Dépense". They become expense documents when the expenses slice arrives, because an expense with no
+supplier must be paid when it is entered, which needs payments (slice 5). They are not forced into supplier invoices.
+
+**"À classer":** the files without a document. Actions: choose the type and create the draft, attach to an existing
+document, delete.
 
 ## What we do with the probability
 
@@ -93,11 +106,12 @@ The probability covers the choice, not the reading: a misread quantity is caught
 
 ## Database (one new migration, SQL to be shown first)
 
-- `attachments`: company, document, path, name, type, size, SHA-256; private bucket; access follows the company.
+- `attachments`: company, document (empty while in "À classer"), path, name, type, size, SHA-256; private bucket; access follows the company.
   DEVIATION: a direct link to the document instead of `target_type` / `target_id`, so the database checks it.
   `role` arrives when a second use needs it.
-- `documents.origin` (`manual`, `ai`) and `documents.ai_extraction` (what was read, and the decisions with their
-  probabilities).
+- `documents.origin` (`manual`, `ai`).
+- `ai_readings` also keeps what was read and the decisions with their probabilities. DEVIATION: not in
+  `documents.ai_extraction`, because a file can be read without becoming a document.
 - `supplier_article_refs`: `normalized_label`, and several wordings allowed for one article.
   DEVIATION: no `ambiguous`, `times_confirmed`, `last_seen_at`. The latest confirmed choice wins and the user always checks.
 - A file is deleted with its draft. Once the document is issued, it can no longer be deleted.
