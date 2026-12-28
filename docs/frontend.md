@@ -19,7 +19,7 @@ Next: AI reading of documents, then slice 5 (payments and treasury).
 |---|---|---|
 | Sales pipeline | `/dashboard/sales` | `components/sales-overview.tsx`, stages in `lib/documents/process.ts` |
 | Quotes, orders, delivery notes, returns | `/dashboard/quotes`, `sales-orders`, `deliveries`, `returns` | `components/document-screen.tsx` (one screen for every document type), `document-lines-table.tsx`, `document-cards.tsx`, `document-list.tsx` |
-| Purchases: overview, orders, receipts, invoices, returns, crates | `/dashboard/purchasing`, `orders`, `receipts`, `supplier-invoices`, `supplier-returns`, `supplier-returnables` | the same document components, plus `purchases-overview.tsx`, `purchase-fields.tsx`, `receive-dialog.tsx` |
+| Purchases: overview, quotes, orders, receipts, invoices, returns, crates | `/dashboard/purchasing`, `supplier-quotes`, `orders`, `receipts`, `supplier-invoices`, `supplier-returns`, `supplier-returnables` | the same document components, plus `purchases-overview.tsx`, `purchase-fields.tsx`, `receive-dialog.tsx` |
 | Invoices, credit and debit notes (a Ventes tab) | `/dashboard/invoices` (`new` opens the picker) | `document-screen.tsx`, `invoice-picker.tsx`, `invoice-cards.tsx` |
 | Printing | `app/(print)` | `components/document-print.tsx`, `components/print/`, `lib/documents/print-config.ts` |
 | Delivery confirmation | from a delivery note | `components/confirm-delivery-dialog.tsx` |

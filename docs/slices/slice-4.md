@@ -6,16 +6,17 @@ Source: V1 model, Review tab "Purchases journey", Schema tab "Documents", worked
 
 ## Scope
 
-- **Documents** (same tables as sales, `flow = 'purchase'`): supplier order, goods receipt, supplier return,
+- **Documents** (same tables as sales, `flow = 'purchase'`): supplier quote, supplier order, goods receipt, supplier return,
   supplier invoice, supplier credit note, supplier debit note.
-- **Screens:** Achats back in the menu, with tabs Vue d'ensemble, Commandes, Réceptions, Factures, Retours, Consignations.
+- **Screens:** Achats back in the menu, with tabs Vue d'ensemble, Devis, Commandes, Réceptions, Factures, Retours, Consignations.
   The old `purchasing` and `orders` screens are replaced.
-- **Achats pipeline:** Brouillons, À recevoir, Réception à confirmer (a receipt prepared from an
-  order, to check and validate), Facture attendue, À payer (until payments, slice 5), Terminé, Annulés.
-  As in Ventes, crates raise a reminder ("5 casiers à rendre") without changing the stage.
+- **Achats pipeline:** Brouillons, Devis en attente, À recevoir, Réception à confirmer (a receipt prepared from an
+  order, to check and validate), Facture attendue, À payer (until payments, slice 5), Terminé, Perdus.
+  The same steps as Ventes. As in Ventes, crates raise a reminder ("5 casiers à rendre") without changing the stage.
 
 ## Journey
 
+0. Supplier quote (optional): their offer, then "Commander", "Facturer directement" or "Refusé".
 1. Supplier order (optional), printed with the supplier's codes and wording.
 2. Goods receipt, from the order (what is still to receive) or directly. Stock goes in.
 3. Supplier invoice, from receipts and orders, or directly. "Enregistrer et réceptionner" also creates the receipt;
@@ -28,7 +29,7 @@ A service invoice (repair, fee) follows the same path and moves no stock.
 
 - `document_series`: add `flow`. Today a supplier order would take the next number of the customers' BC series, and a
   supplier invoice the next FA number, leaving gaps in our own invoice numbers.
-  New prefixes: BCF (order), FF (invoice), AF (credit note), NDF (debit note), RCF (containers sent back). BE (receipt) and RF (return) exist.
+  New prefixes: DVF (quote), BCF (order), FF (invoice), AF (credit note), NDF (debit note), RCF (containers sent back). BE (receipt) and RF (return) exist.
 - `supplier_article_refs`: supplier, article, supplier's code, supplier's wording. The matching columns
   (normalized label, ambiguous, times confirmed) come with AI reading; the expense account with accounting.
 - `price_components.vat_deductible` (default true; false for a VAT-exempt company).
@@ -69,6 +70,8 @@ A service invoice (repair, fee) follows the same path and moves no stock.
 13. **Goods received or returned with an invoice or note move the day it is recorded**, not on the date the supplier
     printed.
 14. **Cancelling an invoice leaves the goods in stock**: its receipt goes back to "Facture attendue".
+15. **Supplier quotes are recorded** (added 28 Dec during testing; DEVIATION: the model starts purchases at the order).
+    Same steps as a customer quote; dates are the supplier's, so any order is accepted. No validity date, as in sales.
 
 ## Checked (local Postgres)
 

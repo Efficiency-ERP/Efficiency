@@ -502,6 +502,7 @@ end $$;
 --   A4 SEMN          water ordered today: receiving it ends the
 --                    negative water stock of S11                       → À recevoir
 --   A5 Moulins       draft invoice for a delivery fee, no number       → Brouillon
+--   A6 SEMN          their quote for soda, received 3 days ago         → Devis en attente
 insert into public.articles (id, tenant_id, code, name, category_id, base_unit_id, returnable)
 select 'd0000000-0000-4000-8000-000000000513', a.tenant_id, 'CAISSE-LAIT', 'Caisse à lait (Laiterie Centrale)',
        a.category_id, a.base_unit_id, true
@@ -584,6 +585,11 @@ begin
   insert into public.document_lines (document_id, position, description, quantity)
   values (inv, 1, 'Frais de livraison', 1) returning id into l;
   insert into public.document_line_prices (line_id, unit_price) values (l, 25);
+
+  -- A6: 240 x 0.850 = 204.000, VAT 19 % 38.760
+  o := pg_temp.pdoc(cafe, 'quote', null, semn, t - 3, 'OFF-118');
+  perform pg_temp.pline(o, 1, 'd0000000-0000-4000-8000-000000000502', 240, 0.850);
+  perform public.issue_document(o);
 end $$;
 
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);

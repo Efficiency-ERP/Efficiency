@@ -36,8 +36,7 @@ alter table public.document_series
 
 alter table public.documents
   add constraint documents_flow_matches_type check (
-        (kind <> 'quote' or flow = 'sale')
-    and (kind <> 'stock' or subtype not in ('delivery','client_return') or flow = 'sale')
+        (kind <> 'stock' or subtype not in ('delivery','client_return') or flow = 'sale')
     and (kind <> 'stock' or subtype not in ('receipt','supplier_return') or flow = 'purchase'));
 
 -- One live document per supplier number (compared without case or spaces at
@@ -483,6 +482,7 @@ declare
   v_inv     uuid;
   v_total   numeric;
   v_supplier_invoice bool;
+  v_supplier_paper   bool;   -- their document: its date is theirs, our number follows the day it is recorded
 begin
   select * into d from public.documents where id = p_document for update;
   if d.id is null or coalesce(private.org_role(d.organization_id), 'none') not in ('admin','member') then
@@ -500,6 +500,7 @@ begin
   end if;
 
   v_supplier_invoice := d.kind = 'invoice' and d.flow = 'purchase';
+  v_supplier_paper := d.kind in ('quote','invoice') and d.flow = 'purchase';
   if v_supplier_invoice and btrim(coalesce(d.external_number, '')) <> '' then
     select x.number into v_number from public.documents x
      where x.organization_id = d.organization_id and x.contact_id = d.contact_id
@@ -540,7 +541,8 @@ begin
 
   insert into public.document_series (organization_id, kind, subtype, flow, prefix)
   values (d.organization_id, d.kind, d.subtype, d.flow,
-          case when d.flow = 'purchase' and d.kind = 'order' then 'BCF'
+          case when d.flow = 'purchase' and d.kind = 'quote' then 'DVF'
+               when d.flow = 'purchase' and d.kind = 'order' then 'BCF'
                when v_supplier_invoice then
                  case d.subtype when 'credit_note' then 'AF' when 'debit_note' then 'NDF' else 'FF' end
                when d.flow = 'purchase' and d.subtype = 'returnable_back' then 'RCF'
@@ -558,11 +560,11 @@ begin
    for update;
 
   select max(date) into v_last from public.documents where series_id = s.id and status <> 'draft';
-  if v_last > d.date and not v_supplier_invoice then
+  if v_last > d.date and not v_supplier_paper then
     raise exception 'documents: the date % is before the last issued % (%)', d.date, s.prefix, v_last;
   end if;
 
-  v_period := to_char(case when v_supplier_invoice then current_date else d.date end,
+  v_period := to_char(case when v_supplier_paper then current_date else d.date end,
                       case s.period when 'year' then 'YY' else 'YYMM' end);
   if s.current_period <> v_period then
     s.current_period := v_period; s.next_number := 1;
