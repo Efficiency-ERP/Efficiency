@@ -36,6 +36,7 @@ A service invoice (repair, fee) follows the same path and moves no stock.
 - `document_financials.printed_total`: the total printed on the supplier's invoice, compared with ours.
 - `taxes`: FODEC and stamp duty rows also apply to purchases.
 - A goods receipt is calculated like an order (discounts, taxes, totals), because its net cost values the stock.
+- `documents.closed_at` and the action `close_order(order, closed)`.
 - New actions: `receive_invoice` (what is still to receive, or the quantities given),
   `issue_and_receive_invoice`, `default_purchase_price` (last price from that supplier).
 - Replaced functions, sales behaviour unchanged. Slice 2: `document_lines_prepare`, `line_price_defaults`,
@@ -72,6 +73,9 @@ A service invoice (repair, fee) follows the same path and moves no stock.
 14. **Cancelling an invoice leaves the goods in stock**: its receipt goes back to "Facture attendue".
 15. **Supplier quotes are recorded** (added 28 Dec during testing; DEVIATION: the model starts purchases at the order).
     Same steps as a customer quote; dates are the supplier's, so any order is accepted. No validity date, as in sales.
+16. **An order can be closed** (added 28 Dec; Ventes and Achats): "Clôturer la commande" stops waiting for the rest once
+    something was delivered, received or invoiced. It is not a loss: stock, invoices and accounts do not change. The order
+    then bills only what was delivered or received (services in full). It can be reopened. Nothing delivered: cancel.
 
 ## Checked (local Postgres)
 

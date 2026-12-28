@@ -82,5 +82,5 @@ Made by slice 4, in its own migration `supabase/migrations/20261228120000_v1_sli
 - `document_series`: gains `flow`, so that supplier documents have their own numbers (DVF, BCF, BE, RF, FF, AF, NDF, RCF).
 - `document_financials`: `printed_total`. `price_components`: `vat_deductible`.
 - `create_invoice`, `issue_credit_note`, `cancel_document` and the functions they use also handle purchases.
-  Sales give the same results as before.
+  Sales give the same results as before, except that a closed order bills only what was delivered.
 - Screens: when issuing fails, the saved draft is read again. Before, saving once more could add new lines twice.

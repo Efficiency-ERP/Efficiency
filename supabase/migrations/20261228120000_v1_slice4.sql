@@ -39,6 +39,12 @@ alter table public.documents
         (kind <> 'stock' or subtype not in ('delivery','client_return') or flow = 'sale')
     and (kind <> 'stock' or subtype not in ('receipt','supplier_return') or flow = 'purchase'));
 
+-- An order that will never be fully delivered or received: what is left is no
+-- longer awaited. Set and cleared by close_order.
+alter table public.documents
+  add column closed_at timestamptz,
+  add constraint documents_closed_is_order check (closed_at is null or (kind = 'order' and status <> 'draft'));
+
 -- One live document per supplier number (compared without case or spaces at
 -- the ends). issue_document gives the readable message; this is the guarantee.
 create unique index documents_supplier_number_key on public.documents
@@ -661,8 +667,48 @@ begin
   perform set_config('efficiency.doc_write', 'off', true);
 end $$;
 
+-- close_order: stop waiting for the rest of an order, or wait for it again.
+-- No stock, invoice or amount changes. An order with nothing delivered,
+-- received or invoiced is cancelled instead.
+create or replace function public.close_order(p_order uuid, p_closed bool default true)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  d        public.documents;
+  v_draft  bool;
+  v_live   bool;
+begin
+  select * into d from public.documents where id = p_order for update;
+  if d.id is null or coalesce(private.org_role(d.organization_id), 'none') not in ('admin','member') then
+    raise exception 'documents: not found';
+  end if;
+  if d.kind <> 'order' or d.status <> 'issued' then
+    raise exception 'documents: only an issued order can be closed or reopened';
+  end if;
+  if (d.closed_at is not null) = p_closed then
+    return;
+  end if;
+  if p_closed then
+    select coalesce(bool_or(k.type = 'fulfils' and x.status = 'draft'), false),
+           coalesce(bool_or(x.status = 'issued'), false)
+      into v_draft, v_live
+      from public.document_links k
+      join public.documents x on x.id = k.from_document_id
+     where k.to_document_id = d.id and k.type in ('fulfils','bills');
+    if v_draft then
+      raise exception 'documents: issue or delete the draft made from this order first';
+    end if;
+    if not v_live then
+      raise exception 'documents: nothing was delivered on this order; cancel it instead';
+    end if;
+  end if;
+  perform set_config('efficiency.doc_write', 'on', true);
+  update public.documents set closed_at = case when p_closed then now() end where id = d.id;
+  perform set_config('efficiency.doc_write', 'off', true);
+end $$;
+
 -- derive_document (slice 2): supplier order → goods receipt, receipt →
--- supplier return or containers sent back; the deductible flag is copied.
+-- supplier return or containers sent back; the deductible flag is copied;
+-- a closed order is reopened before more goods are delivered or received.
 -- Otherwise unchanged.
 create or replace function public.derive_document(
   p_from uuid, p_kind text, p_subtype text default null)
@@ -681,6 +727,9 @@ begin
   end if;
   if src.status <> 'issued' then
     raise exception 'documents: only an issued document can be continued';
+  end if;
+  if src.closed_at is not null then
+    raise exception 'documents: this order is closed; reopen it first';
   end if;
   v_link := case when src.kind = 'order' and p_kind = 'stock' and p_subtype in ('delivery','receipt')
                  then 'fulfils' else 'derived_from' end;
@@ -762,7 +811,8 @@ end $$;
 
 -- create_invoice (slice 3): also a supplier invoice, from supplier orders
 -- and goods receipts. A receipt gives its own prices; without one, the last
--- price from that supplier. Otherwise unchanged.
+-- price from that supplier. A closed order bills only the goods delivered or
+-- received. Otherwise unchanged.
 create or replace function public.create_invoice(p_sources uuid[])
 returns uuid language plpgsql set search_path = '' as $$
 declare
@@ -907,7 +957,17 @@ begin
         perform private.copy_line(v_new, v_pos, l.id, null, null, true);
         continue;
       end if;
-      v_qty := l.base_quantity
+      v_qty := l.base_quantity;
+      if s.closed_at is not null and private.article_is_stocked(l.article_id) then
+        -- what was delivered, used up by the earlier lines of the same article
+        v_qty := greatest(least(v_qty,
+                   coalesce((select sum(x.base_quantity) from public.document_lines x
+                              where x.document_id = any(v_dls) and x.article_id = l.article_id), 0)
+                 - coalesce((select sum(x.base_quantity) from public.document_lines x
+                              where x.document_id = s.id and x.article_id = l.article_id
+                                and (x.position, x.created_at, x.id) < (l.position, l.created_at, l.id)), 0)), 0);
+      end if;
+      v_qty := v_qty
              - private.order_invoiced_quantity(s.id, l.article_id, v_new)
              - private.returned_quantity(coalesce(v_dls, '{}'), l.article_id);
       continue when v_qty <= 0;
@@ -1070,8 +1130,10 @@ end $$;
 
 grant execute on all functions in schema private to authenticated;
 revoke execute on function public.default_purchase_price(uuid, uuid, uuid, text),
-  public.receive_invoice(uuid, jsonb), public.issue_and_receive_invoice(uuid, jsonb)
+  public.receive_invoice(uuid, jsonb), public.issue_and_receive_invoice(uuid, jsonb),
+  public.close_order(uuid, bool)
   from anon, public;
 grant execute on function public.default_purchase_price(uuid, uuid, uuid, text),
-  public.receive_invoice(uuid, jsonb), public.issue_and_receive_invoice(uuid, jsonb)
+  public.receive_invoice(uuid, jsonb), public.issue_and_receive_invoice(uuid, jsonb),
+  public.close_order(uuid, bool)
   to authenticated;
