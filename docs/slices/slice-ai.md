@@ -112,7 +112,7 @@ real documents show misread numbers.
 - During the pilot: count only, no limit. The quotas are set from the measured pages and cost.
 - Subscriptions, payment of plans and packs are not part of this slice.
 
-## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (applied to preview)
+## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (applied to preview, except "Printed or calculated amounts")
 
 - `attachments`: company, document (empty while in "À classer"), path, name, type, size, SHA-256; private bucket; access follows the company.
   The company can be empty until it is known. Files are stored in the folder of the person who adds them.
@@ -139,6 +139,21 @@ real documents show misread numbers.
   document. The draft says so.
 - **Choosing another company or type** matches again (`/api/ai/match`) without reading again: no credit.
 - Sorting sends the names and tax IDs of the user's companies to OpenAI (the first 50).
+
+## Amounts: printed or calculated (SQL not yet applied to preview, screens to build)
+
+In the step "Montants" of the guided review, each amount that differs from the paper has a select **Document / Calculé**:
+every line, every tax and the total. Each line and tax also has a box to keep it or not.
+
+- The choice is a component like the discounts and taxes: method `printed`, value = the printed amount, computed amount = the
+  difference. On a line it corrects the net amount; on a document tax, that tax; on the document, the total to pay (its own
+  line, outside the net and the taxes).
+- **Tax printed only in the totals:** saved as a tax of the document, calculated on the net total, for invoices and credit
+  notes. On quotes, orders and receipts it goes on each line, because their lines are later merged into other documents.
+  FODEC and a VAT that is not recovered always go on the lines: they are part of the stock cost.
+- A printed amount stays with its paper: a document made from it is calculated (the lines of a credit note keep theirs).
+- `amount_choices`: the choice remembered per company, contact and document type. Applied alone up to 0,100 DT of
+  difference; above, the user is asked. Not applied when a line is not kept.
 
 ## As built (differences and details)
 

@@ -219,4 +219,191 @@ create trigger learn_supplier_refs after update of status on public.documents
                      and new.flow = 'purchase' and new.contact_id is not null)
   execute function private.learn_supplier_refs();
 
+-- ---------------------------------------------------------------------
+-- Printed or calculated amounts. A component with the method 'printed'
+-- brings an amount to what the paper says; its value is the printed amount
+-- and computed_amount the difference:
+--   charge on a line       the line's net amount
+--   tax on the document    the total of that tax (lines included)
+--   charge on the document the total to pay
+-- Without one, the amount is calculated as before.
+-- ---------------------------------------------------------------------
+alter table public.price_components
+  drop constraint price_components_method_check,
+  add constraint price_components_method_check check (method in ('percent','fixed','printed')),
+  add constraint price_components_printed_check
+    check (method <> 'printed' or type = 'charge' or (type = 'tax' and line_id is null));
+create unique index price_components_printed_key on public.price_components
+  (document_id, line_id, tax_id) nulls not distinct where method = 'printed';
+
+-- A printed amount belongs to its paper: a document made from another one
+-- is calculated. Only the lines of a credit note keep it.
+create or replace function private.printed_component_copy()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if coalesce(current_setting('efficiency.copying', true), '') = 'on'
+     and (new.line_id is null
+          or (select subtype from public.documents where id = new.document_id) is distinct from 'credit_note') then
+    return null;
+  end if;
+  return new;
+end $$;
+create trigger printed_copy before insert on public.price_components
+  for each row when (new.method = 'printed') execute function private.printed_component_copy();
+
+-- recalc_document (slice 4): the printed amounts, and a compounding tax of
+-- the document enters the base of the next one. Otherwise unchanged.
+create or replace function private.recalc_document(p_document uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  d          public.documents;
+  v_fx       numeric;
+  lp         record;
+  c          record;
+  v_running  numeric;
+  v_compound numeric;
+  v_amt      numeric;
+  v_base     numeric;
+  t_net      numeric := 0;
+  t_disc     numeric := 0;
+  t_chg      numeric := 0;
+  t_tax      numeric := 0;
+  t_gap      numeric := 0;
+  v_lines    numeric;
+begin
+  select * into d from public.documents where id = p_document;
+  if d.id is null or not private.document_is_calculated(d.kind, d.subtype) then
+    return;
+  end if;
+  insert into public.document_financials (document_id, currency)
+  values (d.id, (select base_currency from public.organizations where id = d.organization_id))
+  on conflict (document_id) do nothing;
+  select exchange_rate into v_fx from public.document_financials where document_id = d.id;
+
+  for lp in
+    select p.id, l.id as line_id, l.base_quantity as quantity, p.unit_price, p.price_base_quantity
+      from public.document_lines l
+      join public.document_line_prices p on p.line_id = l.id
+     where l.document_id = d.id
+  loop
+    v_running  := lp.quantity * lp.unit_price / coalesce(lp.price_base_quantity, 1);
+    v_compound := 0;
+    for c in
+      select pc.*, coalesce(t.compounding, false) as compounding
+        from public.price_components pc
+        left join public.taxes t on t.id = pc.tax_id
+       where pc.line_id = lp.line_id and pc.state <> 'disabled'
+       order by (pc.type = 'tax'), (pc.method = 'printed'), pc.sequence, pc.created_at
+    loop
+      if c.type in ('discount','charge') then
+        v_base := v_running;
+        v_amt  := case when c.state = 'manual' then c.computed_amount
+                       when c.method = 'percent' then v_base * c.value / 100
+                       when c.method = 'printed' then c.value - v_running
+                       else c.value end;
+        v_amt  := case when c.type = 'discount' and c.state <> 'manual' then -abs(v_amt) else v_amt end;
+        v_running := v_running + v_amt;
+        if c.type = 'discount' then t_disc := t_disc - v_amt; else t_chg := t_chg + v_amt; end if;
+      else
+        v_base := v_running + v_compound;
+        v_amt  := case when c.state = 'manual' then c.computed_amount
+                       when c.method = 'percent' then v_base * c.value / 100
+                       else c.value * lp.quantity end;
+        if c.compounding then v_compound := v_compound + v_amt; end if;
+        t_tax := t_tax + v_amt;
+      end if;
+      update public.price_components
+         set base_amount = round(v_base, 3), computed_amount = v_amt, computed_amount_base = v_amt * v_fx
+       where id = c.id;
+    end loop;
+    update public.document_line_prices
+       set net_amount = v_running, net_amount_base = v_running * v_fx
+     where id = lp.id;
+    t_net := t_net + v_running;
+  end loop;
+
+  -- document-level taxes: fixed, a rate of the net total (plus the
+  -- compounding taxes before it), or the printed amount less what the lines
+  -- already carry of that tax
+  v_compound := 0;
+  for c in
+    select pc.*, coalesce(t.compounding, false) as compounding, t.rate
+      from public.price_components pc
+      join public.taxes t on t.id = pc.tax_id
+     where pc.document_id = d.id and pc.line_id is null and pc.state <> 'disabled' and pc.type = 'tax'
+     order by pc.sequence, pc.created_at
+  loop
+    v_base := t_net + v_compound;
+    if c.method = 'printed' and c.state <> 'manual' then
+      select sum(x.computed_amount) into v_lines from public.price_components x
+       where x.document_id = d.id and x.line_id is not null and x.tax_id = c.tax_id and x.state <> 'disabled';
+      v_amt  := c.value - coalesce(v_lines, 0);
+      v_base := case when v_lines is not null then 0              -- the lines hold the base
+                     when c.rate > 0 then c.value * 100 / c.rate
+                     else v_base end;
+    else
+      v_amt := case when c.state = 'manual' then c.computed_amount
+                    when c.method = 'percent' then v_base * c.value / 100
+                    else c.value end;
+    end if;
+    if c.compounding then v_compound := v_compound + v_amt; end if;
+    update public.price_components
+       set base_amount = round(v_base, 3), computed_amount = v_amt, computed_amount_base = v_amt * v_fx
+     where id = c.id;
+    t_tax := t_tax + v_amt;
+  end loop;
+
+  -- the printed total: the difference is a line of its own, outside the
+  -- net and the taxes
+  for c in
+    select pc.* from public.price_components pc
+     where pc.document_id = d.id and pc.line_id is null and pc.state <> 'disabled'
+       and pc.type = 'charge' and pc.method = 'printed'
+  loop
+    t_gap := c.value - round(t_net, 3) - round(t_tax, 3);
+    update public.price_components
+       set base_amount = round(t_net, 3) + round(t_tax, 3), computed_amount = t_gap, computed_amount_base = t_gap * v_fx
+     where id = c.id;
+  end loop;
+
+  update public.document_financials
+     set total_net       = round(t_net, 3),
+         total_discounts = round(t_disc, 3),
+         total_charges   = round(t_chg, 3),
+         total_tax       = round(t_tax, 3),
+         total           = round(t_net, 3) + round(t_tax, 3) + t_gap,
+         total_base      = round((round(t_net, 3) + round(t_tax, 3) + t_gap) * v_fx, 3)
+   where document_id = d.id;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- amount_choices: what to keep by default for a supplier's (or customer's)
+-- documents of one type, when the paper and the calculation differ a little.
+-- ---------------------------------------------------------------------
+create table public.amount_choices (
+  id               uuid primary key default gen_random_uuid(),
+  created_at       timestamptz not null default now(),
+  created_by       uuid references public.users(id) default auth.uid(),
+  updated_at       timestamptz not null default now(),
+  organization_id  uuid not null references public.organizations(id) on delete cascade,
+  contact_id       uuid not null references public.contacts(id) on delete cascade,
+  kind             text not null check (kind in ('quote','order','stock','invoice')),
+  subtype          text,
+  lines            text not null default 'calculated' check (lines in ('printed','calculated')),
+  taxes            text not null default 'calculated' check (taxes in ('printed','calculated')),
+  total            text not null default 'calculated' check (total in ('printed','calculated')),
+  unique nulls not distinct (organization_id, contact_id, kind, subtype)
+);
+create index on public.amount_choices (contact_id);
+create trigger same_tenant before insert or update on public.amount_choices
+  for each row execute function private.contact_terms_same_tenant();
+create trigger touch before update on public.amount_choices
+  for each row execute function private.touch_updated_at();
+create trigger log after insert or update or delete on public.amount_choices
+  for each row execute function private.log_change();
+alter table public.amount_choices enable row level security;
+create policy member_all on public.amount_choices for all to authenticated
+  using (organization_id in (select private.user_org_ids()))
+  with check (organization_id in (select private.user_org_ids()));
+
 grant execute on all functions in schema private to authenticated;
