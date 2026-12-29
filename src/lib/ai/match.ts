@@ -1,5 +1,5 @@
 // Matching what was read with existing records. Pure: no database, no AI.
-import { MEDIUM, type ReadPick } from "./reading"
+import { MEDIUM, type ReadableType, type ReadPick } from "./reading"
 
 // Arabic-Indic digits to ASCII.
 export function asciiDigits(text: string): string {
@@ -69,6 +69,23 @@ export function sameTaxId(a: string | null | undefined, b: string | null | undef
   if (digits.test(x)) return /^\d{7}(?!\d)/.test(y) && y.startsWith(x)
   if (digits.test(y)) return /^\d{7}(?!\d)/.test(x) && x.startsWith(y)
   return x === y
+}
+
+// The type a printed title names, else null: also when it names two ("facture - bon de livraison").
+// But "facture d'avoir" is a credit note, and "facture proforma" a quote.
+const TITLES: [ReadableType, RegExp][] = [
+  ["purchase_credit_note", /avoir|credit note|note de credit|إشعار دائن|اشعار دائن/],
+  ["purchase_quote", /devis|pro ?forma|offre de prix|quotation|عرض (أ|ا)سعار|فاتورة (أولية|اولية|شكلية)/],
+  ["receipt", /bon de (livraison|sortie)|bordereau de livraison|delivery note|(وصل|سند|(إ|ا)ذن) (ال)?(تسليم|تسلم)/],
+  ["order", /bon de commande|purchase order|(وصل|سند|(إ|ا)ذن) (ال)?(طلب|طلبية|شراء)|^طلبية/],
+  ["purchase_invoice", /facture|invoice|فاتورة/],
+]
+
+export function typeFromTitle(title: string | null): ReadableType | null {
+  const printed = normalizeLabel(title)
+  if (!printed) return null
+  const named = TITLES.filter(([, words]) => words.test(printed)).map(([type]) => type)
+  return named.find((t) => t === "purchase_credit_note" || t === "purchase_quote") ?? single(named)
 }
 
 export function noPick(): ReadPick {

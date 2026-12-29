@@ -63,8 +63,9 @@ export type ReadPick = {
 // company the file was added in.
 export type CompanyPick = Omit<ReadPick, "by"> & { by: ReadPick["by"] | "only" | "selected" }
 
-// opened_from: the paper does not tell, so the tab (Achats or Ventes) decided. user: chosen on screen.
-export type TypePick = { value: ReadingType; probability: number; by: "decision" | "opened_from" | "user" }
+// title: the title printed on the paper settles a doubt. opened_from: the paper does not tell, so
+// the tab (Achats or Ventes) decided. user: chosen on screen.
+export type TypePick = { value: ReadingType; probability: number; by: "decision" | "title" | "opened_from" | "user" }
 
 export type OpenedFrom = "purchase" | "sale"
 

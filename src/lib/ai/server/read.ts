@@ -3,7 +3,7 @@ import "server-only"
 import type { DecisionInputPart } from "openai/resources/decisions"
 import type { ResponseInputContent } from "openai/resources/responses/responses"
 import { extractText, getDocumentProxy } from "unpdf"
-import { noPick } from "../match"
+import { noPick, typeFromTitle } from "../match"
 import { MEDIUM, type OpenedFrom, type ReadDocument, type ReadingResult, type ReadingType, type UnusableReason } from "../reading"
 import { runChecks } from "./checks"
 import { findCompany, matchFor, unmatched } from "./company"
@@ -54,10 +54,12 @@ export type ReadDeps = {
 
 export type ReadOutcome = { status: "done" | "unusable"; result: ReadingResult }
 
+type TypeProbability = { value: string; probability: number }
+
 type Sorted = {
   unusable: UnusableReason | null
   stop: boolean
-  type: ReadingResult["type"]
+  types: TypeProbability[]          // best first
   parties: Parties
 }
 
@@ -77,9 +79,13 @@ const OPENED_FROM: Record<OpenedFrom, ReadingType[]> = {
   purchase: ["purchase_invoice", "receipt", "purchase_quote", "purchase_credit_note", "expense"],
 }
 
-// The paper does not clearly tell its type: the tab decides.
-function pickType(probabilities: { value: string; probability: number }[], openedFrom?: OpenedFrom): ReadingResult["type"] {
+// The sorting decides when it is sure enough, then the printed title, then the tab.
+function pickType(probabilities: TypeProbability[], title: string | null, openedFrom?: OpenedFrom): ReadingResult["type"] {
   const top = probabilities[0]
+  if (!top || top.probability < MEDIUM) {
+    const named = typeFromTitle(title)
+    if (named) return { value: named, probability: 1, by: "title" }
+  }
   if ((!top || top.probability < MEDIUM) && openedFrom) {
     const allowed = OPENED_FROM[openedFrom]
     const best = probabilities.find((p) => allowed.includes(p.value as ReadingType))
@@ -92,11 +98,21 @@ function pickType(probabilities: { value: string; probability: number }[], opene
   return top ? { value: top.value as ReadingType, probability: top.probability, by: "decision" } : null
 }
 
-async function sortDocument(deps: ReadDeps, content: DecisionInputPart[]): Promise<Sorted> {
-  const list = deps.companies.slice(0, 50)
+const usList = (companies: OwnCompany[]) => {
+  const list = companies.slice(0, 50)
     .map((c) => `${JSON.stringify(c.names[0] ?? "")}${c.tax_id ? ` (tax id ${JSON.stringify(c.tax_id)})` : ""}`)
     .join("; ")
-  const us = `We are one of these companies: ${list}.`
+  return `We are one of these companies: ${list}.`
+}
+
+const typeQuestion = (us: string): Question => ({
+  type: "choice",
+  instructions: `What is this document, from our point of view? ${us} A customer order is a purchase order addressed to us.`,
+  choices: TYPES,
+})
+
+async function sortDocument(deps: ReadDeps, content: DecisionInputPart[]): Promise<Sorted> {
+  const us = usList(deps.companies)
   const questions: Question[] = [
     {
       type: "choice",
@@ -107,26 +123,22 @@ async function sortDocument(deps: ReadDeps, content: DecisionInputPart[]): Promi
         { value: "not_business", description: "Not a business document: a photo of something else, personal content" },
       ],
     },
-    {
-      type: "choice",
-      instructions: `What is this document, from our point of view? ${us} A customer order is a purchase order addressed to us.`,
-      choices: TYPES,
-    },
+    typeQuestion(us),
     { type: "predicate", instructions: `${us} This document was issued (written and sent) by us.` },
     { type: "predicate", instructions: `${us} This document is addressed to us.` },
   ]
   const [usable, type, issued, addressed] = await decide(deps.ai, deps.usage, content, questions)
 
   const use = choiceOf(usable)?.[0]
-  const top = choiceOf(type)?.[0]
+  const types = choiceOf(type) ?? []
   const parties = { issuedByUs: predicateOf(issued), addressedToUs: predicateOf(addressed) }
   if (use && use.value !== "business_document" && use.probability >= MEDIUM) {
-    return { unusable: use.value as UnusableReason, stop: true, type: null, parties }
+    return { unusable: use.value as UnusableReason, stop: true, types: [], parties }
   }
   return {
     unusable: null,
-    stop: top?.value === "other" && top.probability >= MEDIUM,
-    type: pickType(choiceOf(type) ?? [], deps.openedFrom),
+    stop: types[0]?.value === "other" && types[0].probability >= MEDIUM,
+    types,
     parties,
   }
 }
@@ -162,11 +174,25 @@ async function copyDocument(deps: ReadDeps, mime: string, dataUrl: string): Prom
   return doc
 }
 
+// A photo gives little to sort from: when its type is not clear, asked once more from
+// what was read. A failure keeps the first answer.
+async function sortAgain(deps: ReadDeps, doc: ReadDocument, types: TypeProbability[]): Promise<TypeProbability[]> {
+  if ((types[0]?.probability ?? 0) >= MEDIUM || typeFromTitle(doc.title)) return types
+  try {
+    const [answer] = await decide(deps.ai, deps.usage, [{ type: "input_json", data: doc }], [typeQuestion(usList(deps.companies))])
+    const again = choiceOf(answer) ?? []
+    return (again[0]?.probability ?? 0) > (types[0]?.probability ?? 0) ? again : types
+  } catch (error) {
+    console.error("ai sorting again failed:", technicalError(error))
+    return types
+  }
+}
+
 function stopped(sorted: Sorted): ReadOutcome {
   return {
     status: "unusable",
     result: {
-      version: 1, unusable: sorted.unusable, type: sorted.type, company: noPick(), issued_by_us: false, addressed_to: null,
+      version: 1, unusable: sorted.unusable, type: pickType(sorted.types, null), company: noPick(), issued_by_us: false, addressed_to: null,
       document: null, contact: noPick(), lines: [], source: noPick(), checks: [],
     },
   }
@@ -214,11 +240,14 @@ export async function readFile(file: { bytes: Uint8Array; mime: string }, deps: 
     } catch (error) {
       console.error("ai sorting failed:", technicalError(error))
       sorted = {
-        unusable: null, stop: false, type: pickType([], deps.openedFrom), parties: { issuedByUs: null, addressedToUs: null },
+        unusable: null, stop: false, types: [], parties: { issuedByUs: null, addressedToUs: null },
       }
     }
     if (sorted.stop) return stopped(sorted)
+  } else {
+    sorted.types = await sortAgain(deps, doc, sorted.types)
   }
+  const type = pickType(sorted.types, doc.title, deps.openedFrom)
 
   const company = await findCompany(doc, deps.companies, deps.fileOrganizationId, deps.ai, deps.usage)
   const own = deps.companies.find((c) => c.organization_id === company.id)
@@ -226,7 +255,7 @@ export async function readFile(file: { bytes: Uint8Array; mime: string }, deps: 
   if (own) {
     await deps.onCompany(own)
     matching = await matchFor({
-      ai: deps.ai, usage: deps.usage, doc, type: sorted.type?.value ?? null, parties: sorted.parties,
+      ai: deps.ai, usage: deps.usage, doc, type: type?.value ?? null, parties: sorted.parties,
       companies: deps.companies, company: own, catalogue: deps.catalogueFor(own),
     })
   } else {
@@ -235,6 +264,6 @@ export async function readFile(file: { bytes: Uint8Array; mime: string }, deps: 
 
   return {
     status: "done",
-    result: { version: 1, unusable: null, type: sorted.type, company, document: doc, ...matching, checks: runChecks(doc, pdfText) },
+    result: { version: 1, unusable: null, type, company, document: doc, ...matching, checks: runChecks(doc, pdfText) },
   }
 }

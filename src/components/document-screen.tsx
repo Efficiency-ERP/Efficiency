@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Badge } from "@/components/ui/badge"
+import { confirmAction } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -639,7 +640,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
         : option === "restock" ? "Émettre l'avoir et remettre les articles en stock ? Le stock sera mis à jour."
           : `Émettre ce document ? Il ne pourra plus être modifié.${type.kind === "stock" ? " Le stock sera mis à jour." : ""}`
     if (type.kind === "stock" && lines.some((l) => !l.articleId)) throw new Error("Choisissez un article pour chaque ligne")
-    if (!confirm(text)) return
+    if (!(await confirmAction(text))) return
     const savedId = await write()
     try {
       if (isInvoice || isPurchaseInvoice) await issueInvoice(savedId, option === "deliver")
@@ -682,7 +683,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
   })
 
   const onDelete = () => run(async () => {
-    if (!doc || !confirm("Supprimer ce brouillon ? Cette action est définitive.")) return
+    if (!doc || !(await confirmAction("Supprimer ce brouillon ? Cette action est définitive."))) return
     await deleteDraft(doc.id)
     router.push(type.route)
   })
@@ -695,13 +696,13 @@ function DocumentForm({ type, loaded, initial, reload }: {
       : isPurchaseInvoice
         ? "Annuler cette facture ? Les marchandises restent en stock et les réceptions pourront être facturées à nouveau."
         : "Annuler ce document ?"
-    if (!confirm(text)) return
+    if (!(await confirmAction(text))) return
     await cancelDocument(doc.id)
     await reload()
   })
 
   const onClose = (close: boolean) => run(async () => {
-    if (!doc || (close && !confirm(CLOSE_ORDER_CONFIRM))) return
+    if (!doc || (close && !(await confirmAction(CLOSE_ORDER_CONFIRM)))) return
     await closeOrder(doc.id, close)
     await reload()
   })
@@ -959,6 +960,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
             type={type}
             draftId={doc.id}
             currency={org?.base_currency ?? "TND"}
+            total={full?.financials?.total == null ? null : Number(full.financials.total)}
             contactId={contactId}
             parties={parties}
             organizations={organizations}

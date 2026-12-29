@@ -1,6 +1,6 @@
 // From what was read on a paper to a draft document. The database calculates the
 // totals; a reading only ever makes a draft.
-import type { ReadableType, ReadingResult, ReadLine } from "@/lib/ai/reading"
+import type { ReadableType, ReadDocument, ReadingResult, ReadLine } from "@/lib/ai/reading"
 import { needsMatch } from "@/lib/ai/reading-choice"
 import { pickedId, printedText } from "@/lib/ai/reading-lines"
 import { DOC_TYPES, type DocType } from "@/lib/documents/kinds"
@@ -43,6 +43,18 @@ export function unitPriceExclTax(line: ReadLine, includesVat: boolean, rate: num
   return price < 0 ? null : round3(price)
 }
 
+// The single VAT rate the totals show, for a paper that prints no rate on its lines; null when
+// the totals do not fit one of our rates (several rates, or another tax inside).
+export function rateFromTotals(read: ReadDocument, rates: number[]): number | null {
+  if (read.lines.some((l) => l.vat_rate !== null) || !read.total_net || read.total_net <= 0) return null
+  const net = read.total_net
+  const vat = read.total_vat ?? (read.total === null ? null : read.total - net - (read.stamp_duty ?? 0))
+  if (vat === null) return null
+  // the VAT is rounded, on each line at worst
+  const tolerance = 0.005 + 0.001 * read.lines.length
+  return rates.find((rate) => Math.abs(net * rate / 100 - vat) <= tolerance) ?? null
+}
+
 type Args = {
   reading: ReadingResult | null
   type: DocType
@@ -65,6 +77,7 @@ export function draftFromReading(args: Args): DraftInput {
   const invoice = type.kind === "invoice"
   const vatOptions = purchaseVatTaxes(taxes, date)
   const flow = purchase ? "purchases" : "sales"
+  const commonRate = rateFromTotals(read, vatOptions.filter((t) => t.method === "percent").map((t) => Number(t.rate)))
 
   const lines: DraftLineInput[] = []
   read.lines.forEach((l, index) => {
@@ -86,14 +99,15 @@ export function draftFromReading(args: Args): DraftInput {
       && t.valid_from <= date && (t.valid_to === null || t.valid_to > date)) ?? null
 
     let vat: DraftVat | null = null
-    if (purchase && type.calculated && l.vat_rate !== null) {
-      const printed = vatOptions.find((t) => t.method === "percent" && Number(t.rate) === l.vat_rate) ?? null
+    const rate = l.vat_rate ?? commonRate
+    if (purchase && type.calculated && rate !== null) {
+      const printed = vatOptions.find((t) => t.method === "percent" && Number(t.rate) === rate) ?? null
       // a rate we do not know keeps the article's default; 0 without a 0 % tax means no VAT
-      if (printed || l.vat_rate === 0) vat = { tax: printed, fallback: defaultVat, deductible: true }
+      if (printed || rate === 0) vat = { tax: printed, fallback: defaultVat, deductible: true }
     }
 
     const discount = l.discount_percent
-    const price = unitPriceExclTax(l, read.prices_include_vat === true, l.vat_rate ?? Number(defaultVat?.rate ?? 0))
+    const price = unitPriceExclTax(l, read.prices_include_vat === true, rate ?? Number(defaultVat?.rate ?? 0))
     const quantity = l.quantity !== null && round3(l.quantity) > 0 ? round3(l.quantity) : 1
     const units = packaging ? Number(packaging.units_per_package) : 1
     lines.push({

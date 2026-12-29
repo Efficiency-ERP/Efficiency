@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import * as Dialog from "@radix-ui/react-dialog"
+import { confirmAction } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -115,7 +116,7 @@ export function UnfiledFiles() {
   })
 
   const remove = (file: UnfiledAttachment) => run(file.id, async () => {
-    if (!confirm(`Supprimer le fichier « ${file.file_name} » ?`)) return
+    if (!(await confirmAction(`Supprimer le fichier « ${file.file_name} » ?`))) return
     try {
       await deleteAttachment(file)
     } finally {

@@ -9,7 +9,8 @@ import type { LineWarning } from "@/components/document-lines-table"
 import { MEDIUM, type ReadingResult } from "@/lib/ai/reading"
 import { inMediumRange, matchReadingLines, percent, suggestionsOf } from "@/lib/ai/reading-lines"
 import type { LineState } from "@/lib/documents/draft"
-import { docHref, documentNumber, type DocType } from "@/lib/documents/kinds"
+import { isSupplierPaper } from "@/components/purchase-fields"
+import { docHref, documentNumber, money, type DocType } from "@/lib/documents/kinds"
 import { organizationName } from "@/lib/labels"
 import { getSourceDocument, linkTypeFor, type SourceDocument } from "@/lib/supabase/reading-links"
 import { getDocumentReading, resultOf } from "@/lib/supabase/readings"
@@ -84,12 +85,13 @@ const Banner = ({ children }: { children: React.ReactNode }) => (
 // The type and the company of a draft cannot be changed.
 const WRONG_DRAFT = "En cas d'erreur, supprimez le brouillon : le fichier revient dans « À classer »."
 
-export function ReadingBanners({ result, type, draftId, currency, contactId, parties, organizations, links, busy,
+export function ReadingBanners({ result, type, draftId, currency, total, contactId, parties, organizations, links, busy,
   onContact, onCreateContact, onLink, onUnlink }: {
   result: ReadingResult
   type: DocType
   draftId: string
   currency: string
+  total: number | null                   // as saved
   contactId: string
   parties: { id: string; display_name: string }[]
   organizations: OrganizationWithContact[]
@@ -123,6 +125,9 @@ export function ReadingBanners({ result, type, draftId, currency, contactId, par
   // amounts are kept as printed: nothing is converted
   const printedCurrency = result.document?.currency
   const otherCurrency = printedCurrency && printedCurrency !== currency ? printedCurrency : null
+  // a supplier's invoice or credit note has its own warning, with the total typed on screen
+  const printedTotal = type.calculated && !isSupplierPaper(type) ? result.document?.total ?? null : null
+  const gap = printedTotal !== null && total !== null ? printedTotal - total : 0
   const proposed = source && source.id === sourceId && linkTypeFor(type, source) ? source : null
   const linked = proposed !== null && links.some((l) => l.id === proposed.id && l.relation === "source")
 
@@ -164,6 +169,9 @@ export function ReadingBanners({ result, type, draftId, currency, contactId, par
       )}
       {result.checks.some((c) => c.code === "lines_total") && (
         <Banner><span>La somme des lignes ne correspond pas au total HT imprimé.</span></Banner>
+      )}
+      {Math.abs(gap) > 0.0005 && (
+        <Banner><span>Total imprimé : {money(printedTotal)}, total calculé : {money(total)}. Vérifiez les prix, les remises et la TVA.</span></Banner>
       )}
       {proposed && (
         <Banner>

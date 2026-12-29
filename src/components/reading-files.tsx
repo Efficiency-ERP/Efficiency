@@ -3,6 +3,7 @@
 // The files of a document: the "Fichiers" card, and the original shown beside the form.
 import { useCallback, useEffect, useState } from "react"
 import { ExternalLink, Trash2 } from "lucide-react"
+import { confirmAction } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { errorMessage } from "@/lib/errors"
@@ -79,7 +80,7 @@ export function FilesCard({ organizationId, documentId, files, loadError, reload
   })
 
   const remove = (file: Attachment) => run(async () => {
-    if (!confirm(`Supprimer le fichier « ${file.file_name} » ?`)) return
+    if (!(await confirmAction(`Supprimer le fichier « ${file.file_name} » ?`))) return
     try {
       await deleteAttachment(file)
     } finally {

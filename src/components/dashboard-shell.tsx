@@ -3,6 +3,7 @@
 import { useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { AppSidebar } from "@/components/app-sidebar"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -101,6 +102,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   </header>
                   <main className="p-6">{children}</main>
                 </SidebarInset>
+                <ConfirmDialog />
               </SidebarProvider>
             </SidebarPrefsProvider>
           </LogsProvider>

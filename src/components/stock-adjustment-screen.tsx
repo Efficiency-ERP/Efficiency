@@ -7,6 +7,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { StatusBadge } from "@/components/document-cards"
 import { formatQuantity } from "@/components/stock-levels-tab"
+import { confirmAction } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -220,20 +221,20 @@ function AdjustmentForm({ full, reload }: { full: FullDocument | null; reload: (
   const onSave = () => run(async () => { await afterWrite(await write()) })
 
   const onIssue = () => run(async () => {
-    if (!confirm("Émettre cet ajustement ? Il ne pourra plus être modifié et le stock sera mis à jour.")) return
+    if (!(await confirmAction("Émettre cet ajustement ? Il ne pourra plus être modifié et le stock sera mis à jour."))) return
     const savedId = await write()
     await issueDocument(savedId)
     await afterWrite(savedId)
   })
 
   const onDelete = () => run(async () => {
-    if (!doc || !confirm("Supprimer ce brouillon ? Cette action est définitive.")) return
+    if (!doc || !(await confirmAction("Supprimer ce brouillon ? Cette action est définitive."))) return
     await deleteDraft(doc.id)
     router.push("/dashboard/stock?tab=ajustements")
   })
 
   const onCancel = () => run(async () => {
-    if (!doc || !confirm("Annuler cet ajustement ? Le stock reviendra à son état d'avant.")) return
+    if (!doc || !(await confirmAction("Annuler cet ajustement ? Le stock reviendra à son état d'avant."))) return
     await cancelDocument(doc.id)
     await reload()
   })

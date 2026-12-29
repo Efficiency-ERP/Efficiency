@@ -7,6 +7,7 @@ import { useUser } from "@/contexts/user-context"
 import { useArticlesStore } from "@/contexts/articles-store"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { confirmAction } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -125,7 +126,7 @@ export default function PriceListPage({ params }: { params: Promise<{ id: string
             )}
             <Button size="sm" variant="ghost" className="ml-auto text-destructive"
               onClick={() => run(async () => {
-                if (!confirm("Supprimer ce tarif et tous ses prix ?")) return
+                if (!(await confirmAction("Supprimer ce tarif et tous ses prix ?"))) return
                 await deletePriceList(list.id)
                 router.push("/dashboard/price-lists")
               })}>

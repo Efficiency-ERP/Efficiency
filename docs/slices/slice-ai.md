@@ -1,6 +1,6 @@
 # AI reading of documents (between slices 4 and 5)
 
-**Status: built, under test on preview (28 Dec 2026).** Not locked. No real document has been read yet.
+**Status: built, under test on preview (28 Dec 2026).** Not locked. First test papers read on 29 Dec.
 Source: V1 model, Review tab "Purchases journey", Schema tab "attachments", "supplier_article_refs", "documents".
 
 ## Principle
@@ -134,7 +134,8 @@ real documents show misread numbers.
 - **Still unknown:** the dialog asks "Pour quelle société ?" after the reading, before the draft. If it is closed, the file
   waits in "À classer" with the same choice. A draft's company cannot change: delete the draft, the file comes back.
 - **Unknown company = private:** only the person who added the file sees it until the company is known.
-- **Type not clear on the paper** (under 60 %): the tab decides. Ventes = customer order; Achats = the most likely purchase
+- **Type not clear when sorting** (under 60 %): the printed title decides ("Facture", "فاتورة", "Bon de livraison"...), then the
+  question is asked once more from what was read, and only then the tab decides. Ventes = customer order; Achats = the most likely purchase
   document. The draft says so.
 - **Choosing another company or type** matches again (`/api/ai/match`) without reading again: no credit.
 - Sorting sends the names and tax IDs of the user's companies to OpenAI (the first 50).
@@ -147,6 +148,8 @@ real documents show misread numbers.
 - **Price per pack:** the printed price is kept, with `price_base_quantity` = units in the pack ("28,800 pour 24 unités").
 - **Printed code equal to one of our own article codes:** a sure match on a customer's order only, never on a supplier's paper.
 - **"Issued by us":** two known tax ids settle it; the model is only asked without them.
+- **VAT printed only in the totals:** when total HT and VAT fit one of our rates, that rate goes on every line. Otherwise the
+  article's rate stays, and the difference with the printed total is shown.
 - **Customer order:** when the customer has its own discount, the printed one is not copied, so it is not counted twice.
 - **Other currency:** amounts are kept as printed, with a warning. Nothing is converted.
 - **Receipts:** services and expenses are left out. A line without an article can wait in the draft, not be validated.
@@ -157,7 +160,9 @@ real documents show misread numbers.
 
 - Database: file rules, learning of supplier wordings, credits, access from another account (also on preview's storage);
   a receipt and an invoice priced per pack, with a printed discount and links to the order.
-- Server and draft functions: automatic checks with a simulated OpenAI. No browser test and no real call yet.
+- Server and draft functions: automatic checks with a simulated OpenAI. No browser test.
+- First real readings (29 Dec, preview): a restaurant ticket kept as an expense; an Arabic photo read without a mistake in
+  9 seconds, but turned into a customer order with 7 % VAT. Both causes fixed (title, VAT from the totals).
 
 ## To settle
 
