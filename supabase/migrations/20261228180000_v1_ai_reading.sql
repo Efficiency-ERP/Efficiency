@@ -406,4 +406,93 @@ create policy member_all on public.amount_choices for all to authenticated
   using (organization_id in (select private.user_org_ids()))
   with check (organization_id in (select private.user_org_ids()));
 
+-- ---------------------------------------------------------------------
+-- Receiving a supplier invoice (slice 4), on the delivery date printed on
+-- it instead of today. Otherwise unchanged.
+-- ---------------------------------------------------------------------
+drop function public.issue_and_receive_invoice(uuid, jsonb);
+drop function public.receive_invoice(uuid, jsonb);
+create or replace function public.receive_invoice(p_invoice uuid, p_received jsonb default '{}', p_date date default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  d       public.documents;
+  l       record;
+  v_new   uuid;
+  v_rem   numeric;
+  v_done  jsonb := '{}';       -- per article: received quantity not yet matched to a line
+  v_left  numeric;
+  v_date  date;
+begin
+  select * into d from public.documents where id = p_invoice for update;
+  if d.id is null or d.kind <> 'invoice' or d.subtype is not null or d.flow <> 'purchase'
+     or coalesce(private.org_role(d.organization_id), 'none') not in ('admin','member') then
+    raise exception 'documents: not found';
+  end if;
+  if d.status <> 'issued' then
+    raise exception 'documents: only an issued document can be continued';
+  end if;
+
+  -- the day given, unless it is to come or one of the articles moved since
+  if p_date is null or p_date > current_date or exists (
+       select 1 from public.stock_movements m
+        where m.organization_id = d.organization_id and m.date > p_date
+          and m.article_id in (select article_id from public.document_lines where document_id = d.id)) then
+    v_date := current_date;
+  else
+    v_date := p_date;
+  end if;
+
+  insert into public.documents (organization_id, kind, subtype, flow, contact_id, date)
+  values (d.organization_id, 'stock', 'receipt', 'purchase', d.contact_id, v_date)
+  returning id into v_new;
+  insert into public.document_financials (document_id, currency, exchange_rate)
+  select v_new, f.currency, f.exchange_rate from public.document_financials f where f.document_id = d.id;
+
+  perform set_config('efficiency.copying', 'on', true);
+  for l in
+    select * from public.document_lines
+     where document_id = d.id and article_id is not null and private.article_is_stocked(article_id)
+     order by position, created_at
+  loop
+    v_left := coalesce((v_done->>l.article_id::text)::numeric, private.invoice_received_quantity(d.id, l.article_id));
+    v_rem  := greatest(l.base_quantity - v_left, 0);
+    v_done := v_done || jsonb_build_object(l.article_id::text, greatest(v_left - l.base_quantity, 0));
+    if coalesce(p_received, '{}') ? l.id::text then
+      continue when coalesce((p_received->>l.id::text)::numeric, 0) <= 0;
+      perform private.copy_line(v_new, l.position, l.id, (p_received->>l.id::text)::numeric, null, true);
+    else
+      continue when v_rem <= 0;
+      perform private.copy_line(v_new, l.position, l.id, v_rem, null, l.packaging_id is null);
+    end if;
+  end loop;
+  perform set_config('efficiency.copying', 'off', true);
+
+  if not exists (select 1 from public.document_lines where document_id = v_new) then
+    delete from public.documents where id = v_new;
+    return null;
+  end if;
+  insert into public.document_links (from_document_id, to_document_id, type)
+  values (v_new, d.id, 'moves_stock_for');
+  insert into public.document_links (from_document_id, to_document_id, type)
+  select v_new, b.to_document_id, 'fulfils'
+    from public.document_links b
+    join public.documents o on o.id = b.to_document_id and o.kind = 'order'
+   where b.from_document_id = d.id and b.type = 'bills';
+  perform public.issue_document(v_new);
+  return v_new;
+end $$;
+
+create or replace function public.issue_and_receive_invoice(p_invoice uuid, p_received jsonb default '{}', p_date date default null)
+returns text language plpgsql set search_path = '' as $$
+declare
+  v_number  text;
+begin
+  v_number := public.issue_invoice(p_invoice, false);
+  perform public.receive_invoice(p_invoice, p_received, p_date);
+  return v_number;
+end $$;
+
+revoke execute on function public.receive_invoice(uuid, jsonb, date), public.issue_and_receive_invoice(uuid, jsonb, date) from anon, public;
+grant execute on function public.receive_invoice(uuid, jsonb, date), public.issue_and_receive_invoice(uuid, jsonb, date) to authenticated;
+
 grant execute on all functions in schema private to authenticated;

@@ -41,6 +41,7 @@ export type DocumentFinancials = Row<"document_financials">
 export type DocumentDelivery = Row<"document_deliveries">
 export type Attachment = Row<"attachments">
 export type AiReading = Row<"ai_readings">
+export type AmountChoice = Row<"amount_choices">
 export type StockBalance = Row<"stock_balances">
 export type ReturnableBalance = Database["public"]["Views"]["returnable_balances"]["Row"]
 export type OrganizationArticle = Database["public"]["Views"]["organization_articles"]["Row"]

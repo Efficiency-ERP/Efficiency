@@ -57,8 +57,7 @@ export function runChecks(doc: ReadDocument, pdfText: string | null): ReadingChe
       check(i, "amount", l.amount)
     })
     check(null, "total_net", doc.total_net)
-    check(null, "total_vat", doc.total_vat)
-    check(null, "stamp_duty", doc.stamp_duty)
+    for (const t of doc.taxes) check(null, "taxes", t.amount)
     check(null, "total", doc.total)
   }
 

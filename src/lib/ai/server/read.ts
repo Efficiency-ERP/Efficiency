@@ -192,7 +192,7 @@ function stopped(sorted: Sorted): ReadOutcome {
   return {
     status: "unusable",
     result: {
-      version: 1, unusable: sorted.unusable, type: pickType(sorted.types, null), company: noPick(), issued_by_us: false, addressed_to: null,
+      version: 2, unusable: sorted.unusable, type: pickType(sorted.types, null), company: noPick(), issued_by_us: false, addressed_to: null,
       document: null, contact: noPick(), lines: [], source: noPick(), checks: [],
     },
   }
@@ -264,6 +264,6 @@ export async function readFile(file: { bytes: Uint8Array; mime: string }, deps: 
 
   return {
     status: "done",
-    result: { version: 1, unusable: null, type, company, document: doc, ...matching, checks: runChecks(doc, pdfText) },
+    result: { version: 2, unusable: null, type, company, document: doc, ...matching, checks: runChecks(doc, pdfText) },
   }
 }

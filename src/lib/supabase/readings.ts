@@ -33,7 +33,7 @@ export const matchAttachment = (request: MatchRequest) => post("/api/ai/match", 
 
 export function resultOf(reading: Pick<AiReading, "result"> | null | undefined): ReadingResult | null {
   const result = reading?.result as unknown as ReadingResult | null | undefined
-  return result && result.version === 1 ? result : null
+  return result && result.version === 2 ? result : null
 }
 
 export async function getReading(id: string): Promise<AiReading | null> {

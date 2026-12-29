@@ -5,12 +5,13 @@ Source: V1 model, Review tab "Purchases journey", Schema tab "attachments", "sup
 
 ## Principle
 
-One model reads, one model decides, the app calculates, the user validates. A reading only ever creates a **draft**.
+One model reads, one model decides, the app calculates, the user validates. A reading creates nothing by itself: the
+file waits in "À classer" until the user has gone through its review, whose last step writes the document.
 The AI never issues a document, never moves stock and never computes a total.
 
 ## Scope
 
-| Document read | Draft created |
+| Document read | Document created |
 |---|---|
 | Supplier invoice | Supplier invoice |
 | Supplier delivery note | Goods receipt |
@@ -31,20 +32,20 @@ Not here: expenses and fixed assets (with the expenses slice), bank statements, 
 | 3. Match exactly | App | Contact by tax ID; article by the supplier's code, then by wording already confirmed. No AI |
 | 4. Decide | OpenAI Decisions API | Only what step 3 left open, in one request: a list of closed questions, each with a probability |
 | 5. Check | App | Numbers read must exist in the PDF's text, when there is one; quantity x price = line amount; lines = printed total; duplicate supplier number |
-| 6. Draft | App | Draft filled in (or the file goes to "À classer"), original beside it, doubtful values marked |
-| 7. Validate | User | Corrects and validates. The app remembers the supplier's code and wording, so step 4 has less to do next time |
+| 6. Review | User | Five steps, original beside them; only what is doubtful is asked (see "Guided review") |
+| 7. Save | User | Last step: draft or validated document. On validation the app remembers the supplier's code and wording, so step 4 has less to do next time |
 
 "Lire un document" is on Achats and Ventes: PDF or photo, from the computer or the phone's camera; several files at once,
-one draft per usable file. No company is asked first (see "Company and type"). Any document can also receive a file by hand, without reading.
+one review per usable file. No company is asked first (see "Company and type"). Any document can also receive a file by hand, without reading.
 
 ## Questions, in order
 
 | # | Question | Answered by | Result |
 |---|---|---|---|
-| 1 | Is it usable? | Decision: business document, unreadable, not a business document | Unusable: no draft, the file waits in "À classer" with the reason |
+| 1 | Is it usable? | Decision: business document, unreadable, not a business document | Unusable: no document, the file waits in "À classer" with the reason |
 | 2 | Who issued it, us or them? | App: our tax ID as seller or buyer; else decision | Issued by us: warning, probably already in the app |
-| 3 | What is it? | Decision: the five types, ticket or expense, contract or other | Chooses the draft, or "À classer" |
-| 4 | For which of the user's companies? | App: tax ID, then name; else decision | Company of the draft; asked if not sure |
+| 3 | What is it? | Decision: the five types, ticket or expense, contract or other | Chooses the document |
+| 4 | For which of the user's companies? | App: tax ID, then name; else decision | Company of the document; asked if not sure |
 | 5 | Which contact? | App: tax ID; else decision among the closest, or "aucun" | "Aucun": "Créer le fournisseur" (or client), filled in |
 | 6 | What is each line? | Decision: goods, service, crate, expense | Decides whether an article is needed at all |
 | 7 | Which article? | App: code, known wording; else decision among the closest, or "aucun" | "Aucun": the choices below |
@@ -60,15 +61,15 @@ without a click.
 kept in "À classer" as "Dépense". They become expense documents when the expenses slice arrives, because an expense with no
 supplier must be paid when it is entered, which needs payments (slice 5). They are not forced into supplier invoices.
 
-**"À classer":** the files without a document. Actions: choose the type and create the draft, attach to an existing
-document, delete.
+**"À classer":** the files without a document. Actions: check it (guided review), read it again, attach it to an
+existing document, replace an unusable file, delete.
 
 ## What we do with the probability
 
-| Probability | In the draft |
+| Probability | In the review |
 |---|---|
 | High (start: 95 % and over) | Filled in |
-| Medium (60 to 95 %) | Filled in and marked "à vérifier" |
+| Medium (60 to 95 %) | Filled in, and asked for confirmation |
 | Low, or "aucun" | Left empty, with the three best suggestions and "Créer" |
 
 An order or receipt is only ever proposed, never linked alone. The two limits are settings, adjusted on real documents.
@@ -82,8 +83,8 @@ real documents show misread numbers.
 
 ## When something fails
 
-- Reading fails: empty draft with the file attached, and "Relire".
-- Deciding fails: the draft keeps what was read, and the user picks the articles.
+- Reading fails: the file stays in "À classer" with the reason, and "Relire".
+- Deciding fails: the review keeps what was read, and the user picks the articles.
 
 ## Technical choices
 
@@ -112,7 +113,7 @@ real documents show misread numbers.
 - During the pilot: count only, no limit. The quotas are set from the measured pages and cost.
 - Subscriptions, payment of plans and packs are not part of this slice.
 
-## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (applied to preview, except "Printed or calculated amounts")
+## Database: `supabase/migrations/20261228180000_v1_ai_reading.sql` (applied to preview)
 
 - `attachments`: company, document (empty while in "À classer"), path, name, type, size, SHA-256; private bucket; access follows the company.
   The company can be empty until it is known. Files are stored in the folder of the person who adds them.
@@ -131,16 +132,34 @@ real documents show misread numbers.
 
 - **Company found by the reading**, among those where the user may write, in this order: tax ID printed (recipient, then issuer),
   exact name, the user's only company, a decision at 95 % or more, the company selected in the header.
-- **Still unknown:** the dialog asks "Pour quelle société ?" after the reading, before the draft. If it is closed, the file
-  waits in "À classer" with the same choice. A draft's company cannot change: delete the draft, the file comes back.
+- **Still unknown:** step 1 of the review asks. A saved draft's company cannot change: delete the draft, the file comes back.
 - **Unknown company = private:** only the person who added the file sees it until the company is known.
 - **Type not clear when sorting** (under 60 %): the printed title decides ("Facture", "فاتورة", "Bon de livraison"...), then the
   question is asked once more from what was read, and only then the tab decides. Ventes = customer order; Achats = the most likely purchase
-  document. The draft says so.
+  document. Step 1 says so.
 - **Choosing another company or type** matches again (`/api/ai/match`) without reading again: no credit.
 - Sorting sends the names and tax IDs of the user's companies to OpenAI (the first 50).
 
-## Amounts: printed or calculated (SQL not yet applied to preview, screens to build)
+## Guided review
+
+| Step | Asks |
+|---|---|
+| 1. Document | Type and company. Changing one matches again, without reading again |
+| 2. Fournisseur / Client | The contact (proposed, search, create), the number and the date |
+| 3. Articles | One line at a time: article, create it, keep as text, or do not keep the line; quantity, packaging, price |
+| 4. Montants | See "Amounts: printed or calculated" |
+| 5. Résumé | What will be saved, what is still open, the order to link, and for a supplier invoice "Avez-vous reçu ces marchandises ?" |
+
+- The review opens on the first thing to decide; "Continuer" goes to the next one. "Décider plus tard" never blocks: a line
+  without an article is saved as text.
+- What was decided stays in this browser until the document is saved: "Finir plus tard" loses nothing, another computer starts again.
+- **Several files:** sent and read two at a time while the user moves around the app. "À classer" shows what each one needs,
+  and saving one opens the next. Closing the tab while files are being sent loses those not yet sent.
+- **Goods received:** a signature, a stamp, a delivery date or a driver on the invoice proposes "Oui, avec cette facture"; a receipt
+  already entered for the same articles proposes "Déjà reçues". The user always sees the answer before validating.
+- A credit note is saved as a draft and opens on its own screen, where goods can go back.
+
+## Amounts: printed or calculated
 
 In the step "Montants" of the guided review, each amount that differs from the paper has a select **Document / Calculé**:
 every line, every tax and the total. Each line and tax also has a box to keep it or not.
@@ -155,19 +174,24 @@ every line, every tax and the total. Each line and tax also has a box to keep it
 - `amount_choices`: the choice remembered per company, contact and document type. Applied alone up to 0,100 DT of
   difference; above, the user is asked. Not applied when a line is not kept.
 
+## Receipt date
+
+"Réceptionner" can take the delivery date printed on the invoice (`p_date` on `receive_invoice` and
+`issue_and_receive_invoice`, slice 4 functions redefined here). It is used only when it is not in the future and none of the
+invoice's articles moved after it; otherwise the receipt is dated today.
+
 ## As built (differences and details)
 
 - **Scanned PDF** (no text inside): read first, then sorted from what was read, because the decision model takes no PDF.
 - **Limits:** 10 MB per file, 20 pages per PDF. A reading stops after 4 min 30 and is marked failed.
-- **Who creates the draft:** the screen, from the stored reading. If it is closed too early, the file waits in "À classer".
+- **Who creates the document:** the last step of the review, from the stored reading and the user's choices. Nothing exists before.
+- **Format of the reading:** version 2 (each printed tax, delivery signs). Files read before must be read again ("Relire").
 - **Price per pack:** the printed price is kept, with `price_base_quantity` = units in the pack ("28,800 pour 24 unités").
 - **Printed code equal to one of our own article codes:** a sure match on a customer's order only, never on a supplier's paper.
 - **"Issued by us":** two known tax ids settle it; the model is only asked without them.
-- **VAT printed only in the totals:** when total HT and VAT fit one of our rates, that rate goes on every line. Otherwise the
-  article's rate stays, and the difference with the printed total is shown.
 - **Customer order:** when the customer has its own discount, the printed one is not copied, so it is not counted twice.
 - **Other currency:** amounts are kept as printed, with a warning. Nothing is converted.
-- **Receipts:** services and expenses are left out. A line without an article can wait in the draft, not be validated.
+- **Receipts:** services and expenses are left out. A line without an article can be saved as a draft, not validated.
 - **Order or receipt followed:** proposed with a button. Linking an invoice to an order also links that order's receipts not yet invoiced.
 - **Settings (Vercel):** `OPENAI_API_KEY` required; `OPENAI_READING_MODEL` optional, to compare models.
 
@@ -175,12 +199,16 @@ every line, every tax and the total. Each line and tax also has a box to keep it
 
 - Database: file rules, learning of supplier wordings, credits, access from another account (also on preview's storage);
   a receipt and an invoice priced per pack, with a printed discount and links to the order.
-- Server and draft functions: automatic checks with a simulated OpenAI. No browser test.
+- Amounts and receipt date: SQL tests on a local copy; on preview, no existing total changed.
+- Server, matching and review functions: automatic checks with a simulated OpenAI. Review screens: browser tests with simulated data.
+- **Not tested:** saving a review into the real database, and a real reading with the new format.
 - First real readings (29 Dec, preview): a restaurant ticket kept as an expense; an Arabic photo read without a mistake in
   9 seconds, but turned into a customer order with 7 % VAT. Both causes fixed (title, VAT from the totals).
 
 ## To settle
 
+0. FODEC printed on the lines is not in the base of a VAT printed on the total (difference of 0,295 DT on the test case). Correction
+   of `recalc_document` written and tested locally, waiting for approval.
 1. 10 to 20 real documents: clear PDFs, phone photos, at least one handwritten and one in Arabic. Compare the two reading models.
 2. Real cost per page, before setting quotas.
 3. Documents are sent to OpenAI: not used for training by default, kept in abuse logs up to 30 days. Pilot clients must

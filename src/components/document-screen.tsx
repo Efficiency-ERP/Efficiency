@@ -35,7 +35,8 @@ import { DOC_TYPES, docHref, docTypeOf, documentNumber, parseNumber, type DocTyp
 import { isDeliveryInvoiced } from "@/lib/documents/invoicing"
 import { CLOSE_ORDER_CONFIRM } from "@/lib/documents/process"
 import {
-  baseQuantity, emptyLine, isPrinted, keptVat, lineError, linesFromFull, numText, syncCrates, toDraftLines, type LineState,
+  baseQuantity, documentVat, editedDocumentAmounts, emptyLine, isPrinted, keptVat, lineError, linesFromFull, numText,
+  syncCrates, toDraftLines, type DocumentEdits, type LineState,
 } from "@/lib/documents/draft"
 import {
   purchaseVatTaxes, receiptWarnings, receiveRows, shownVat, stampDutyTax, toReceiveLines, vatToSave,
@@ -200,6 +201,8 @@ function DocumentForm({ type, loaded, initial, reload }: {
     return (full?.components ?? []).filter((c) => !c.line_id && c.tax_id && stampTaxIds.has(c.tax_id)).map((c) => c.id)
   }, [full, taxes])
   const stamp = stampChoice ?? savedStampIds.length > 0
+  // amounts taken from a paper that the user wants calculated again
+  const [edits, setEdits] = useState<DocumentEdits>({ total: false, taxIds: [], vatOnLines: false })
   const [receive, setReceive] = useState<{ documentId: string; issue: boolean; rows: ReceiveRow[] } | null>(null)
   const [transport, setTransport] = useState<TransportState>(() => full?.delivery ? {
     delivery_address: full.delivery.delivery_address ?? "",
@@ -223,7 +226,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
 
   // Unsaved changes: what is on screen against what was loaded.
   const formSnapshot = () => JSON.stringify([
-    contactId, date, paymentTerms, dueDate, externalNumber, periodStart, periodEnd, transport, printedTotal, stampChoice,
+    contactId, date, paymentTerms, dueDate, externalNumber, periodStart, periodEnd, transport, printedTotal, stampChoice, edits,
     lines.map(({ key: _key, ...rest }) => rest),
   ])
   const [loadedSnapshot] = useState(formSnapshot)
@@ -359,7 +362,7 @@ function DocumentForm({ type, loaded, initial, reload }: {
       const chosen = { ...l, articleId, free: false, description: name, packagingId: null, priceBase: 1 }
       return isPrinted(l)
         ? { ...chosen, vat: keptVat(l, vatTaxIds) }
-        : { ...chosen, priceTouched: false, unitPrice: "", vat: null }
+        : { ...chosen, docAmount: null, priceTouched: false, unitPrice: "", vat: null }
     })
     applyLines(next)
     const line = next.find((l) => l.key === key)
@@ -368,8 +371,9 @@ function DocumentForm({ type, loaded, initial, reload }: {
 
   const onPackaging = (key: string, packagingId: string | null) => {
     const units = Number(packagings.find((p) => p.id === packagingId)?.units_per_package ?? 1)
-    const next = lines.map((l) => {
-      if (l.key !== key) return l
+    const next = lines.map((line) => {
+      if (line.key !== key) return line
+      const l = { ...line, docAmount: null }
       if (isPrinted(l)) return { ...l, packagingId, priceBase: units }
       // a price given for several units does not survive the change
       return { ...l, packagingId, priceTouched: false, priceBase: 1, unitPrice: l.priceBase === 1 ? l.unitPrice : "" }
@@ -380,7 +384,9 @@ function DocumentForm({ type, loaded, initial, reload }: {
   }
 
   const onQuantity = (key: string, text: string) => {
-    applyLines(lines.map((l) => (l.key === key ? { ...l, quantity: text, crateQtyTouched: l.crateOf ? true : l.crateQtyTouched } : l)))
+    applyLines(lines.map((l) => (l.key === key
+      ? { ...l, quantity: text, docAmount: null, crateQtyTouched: l.crateOf ? true : l.crateQtyTouched }
+      : l)))
   }
 
   const onQuantityBlur = (key: string) => {
@@ -393,13 +399,14 @@ function DocumentForm({ type, loaded, initial, reload }: {
 
   const onComponent = (key: string, index: number, patch: Partial<LineState["components"][number]>) =>
     setLines((prev) => prev.map((l) => (l.key === key
-      ? { ...l, components: l.components.map((c, i) => (i === index ? { ...c, ...patch } : c)) }
+      ? { ...l, docAmount: null, components: l.components.map((c, i) => (i === index ? { ...c, ...patch } : c)) }
       : l)))
 
   const onAddDiscount = (key: string) =>
     setLines((prev) => prev.map((l) => (l.key === key
       ? {
         ...l,
+        docAmount: null,
         components: [...l.components, {
           id: null, type: "discount" as const, code: "REMISE", taxId: null, method: "percent", value: "0",
           state: "applied", computedAmount: 0, deductible: true, origValue: "", origState: "",
@@ -559,11 +566,15 @@ function DocumentForm({ type, loaded, initial, reload }: {
     }
   }, [taxes, date, articleDefaults])
   const choosesVat = purchase && type.calculated
+  // a VAT printed only in the totals: the lines carry none
+  const documentVatTaxes = choosesVat && !edits.vatOnLines ? documentVat(full?.components ?? [], taxes) : []
+  const vatOnTotal = documentVatTaxes.length > 0
   const vat = choosesVat ? {
     options: purchaseVatTaxes(taxes, date),
     isVat: (taxId: string | null) => taxId !== null && vatContext.vatTaxIds.has(taxId),
     of: (line: LineState) => shownVat(line, vatContext),
     exempt: org?.vat_status === "exempt",
+    onTotal: vatOnTotal,
     onChange: (key: string, choice: { taxId: string | null; deductible: boolean }) => patchLine(key, { vat: choice }),
   } : undefined
 
@@ -591,6 +602,9 @@ function DocumentForm({ type, loaded, initial, reload }: {
     const printed = parseNumber(printedTotal)
     if (printedTotal.trim() !== "" && printed === null) throw new Error("Le total TTC imprimé doit être un nombre")
     const termsChanged = paymentTerms !== (full?.financials?.payment_terms ?? "")
+    const printedChanged = isSupplierPaper(type) && printed !== (savedPrintedTotal === null ? null : Number(savedPrintedTotal))
+    const documentAmounts = editedDocumentAmounts(full?.components ?? [], taxes, edits,
+      isPurchaseInvoice ? { checked: stamp, tax: stampTax } : null, printedChanged ? printed : undefined)
     return saveDraft({
       id: doc?.id ?? null,
       type,
@@ -604,14 +618,19 @@ function DocumentForm({ type, loaded, initial, reload }: {
       dueDateChanged: dueDate !== (full?.financials?.due_date ?? ""),
       externalNumber: externalNumber.trim() || null,
       printedTotal: printed,
-      printedTotalChanged: isSupplierPaper(type) && printed !== (savedPrintedTotal === null ? null : Number(savedPrintedTotal)),
-      stampDuty: !isPurchaseInvoice || stamp === savedStampIds.length > 0 ? null
+      printedTotalChanged: printedChanged,
+      documentAmounts,
+      // the stamp duty is among the document amounts when those are written again
+      stampDuty: documentAmounts || !isPurchaseInvoice || stamp === savedStampIds.length > 0 ? null
         : !stamp ? { remove: savedStampIds } : stampTax ? { add: stampTax } : null,
       vatTaxIds: [...vatContext.vatTaxIds],
       servicePeriodStart: periodStart || null,
       servicePeriodEnd: periodEnd || null,
       lines: toDraftLines(lines, (articleId) => catalogue.find((a) => a.id === articleId)?.base_unit_id ?? null, purchase,
-        choosesVat ? (l) => vatToSave(l, vatContext, taxes) : undefined),
+        !choosesVat ? undefined : vatOnTotal
+          // new lines take no VAT of their own while the document holds it
+          ? (l) => ({ tax: null, fallback: vatContext.defaultOf(l.articleId), deductible: true })
+          : (l) => vatToSave(l, vatContext, taxes)),
       originalLineIds: full?.lines.map((l) => l.id) ?? [],
       delivery: hasTransport ? transportPatch(transport) : null,
     })
@@ -1122,7 +1141,8 @@ function DocumentForm({ type, loaded, initial, reload }: {
               onPackaging={onPackaging}
               onQuantity={onQuantity}
               onQuantityBlur={onQuantityBlur}
-              onPrice={(key, text) => patchLine(key, { unitPrice: text, priceTouched: true })}
+              onPrice={(key, text) => patchLine(key, { unitPrice: text, priceTouched: true, docAmount: null })}
+              onCalculate={(key) => patchLine(key, { docAmount: null })}
               onDescription={(key, text) => patchLine(key, { description: text })}
               onRemove={onRemove}
               onComponent={onComponent}
@@ -1146,7 +1166,25 @@ function DocumentForm({ type, loaded, initial, reload }: {
           </CardContent>
         </Card>
 
-        {type.calculated && <TotalsBox financials={full?.financials ?? null} components={full?.components ?? []} taxes={taxes} />}
+        {type.calculated && (
+          <TotalsBox
+            financials={full?.financials ?? null}
+            components={full?.components ?? []}
+            taxes={taxes}
+            edit={editable && doc ? {
+              total: edits.total,
+              taxIds: edits.taxIds,
+              onTotal: () => setEdits((e) => ({ ...e, total: true })),
+              onTax: (taxId) => setEdits((e) => ({ ...e, taxIds: [...e.taxIds, taxId] })),
+              // with several rates, which line takes which is not known
+              onVatOnLines: documentVatTaxes.length === 1 ? () => {
+                const taxId = documentVatTaxes[0].id
+                setEdits((e) => ({ ...e, vatOnLines: true }))
+                setLines((prev) => prev.map((l) => ({ ...l, vat: { taxId, deductible: true } })))
+              } : undefined,
+            } : undefined}
+          />
+        )}
         {hasDueDate && doc?.status === "issued" && balance && <InvoiceBalanceBox balance={balance} />}
         {type.key === "credit_note" && editable && balance && <CreditCeilingBox balance={balance} />}
 

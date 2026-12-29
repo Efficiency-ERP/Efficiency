@@ -77,6 +77,85 @@ export type Database = {
             foreignKeyName: "ai_readings_organization_id_fkey"
             columns: ["organization_id"]
             isOneToOne: false
+            referencedRelation: "organization_articles"
+            referencedColumns: ["viewing_organization_id"]
+          },
+          {
+            foreignKeyName: "ai_readings_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      amount_choices: {
+        Row: {
+          contact_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          kind: string
+          lines: string
+          organization_id: string
+          subtype: string | null
+          taxes: string
+          total: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          kind: string
+          lines?: string
+          organization_id: string
+          subtype?: string | null
+          taxes?: string
+          total?: string
+          updated_at?: string
+        }
+        Update: {
+          contact_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          kind?: string
+          lines?: string
+          organization_id?: string
+          subtype?: string | null
+          taxes?: string
+          total?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "amount_choices_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "amount_choices_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "amount_choices_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization_articles"
+            referencedColumns: ["viewing_organization_id"]
+          },
+          {
+            foreignKeyName: "amount_choices_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
             referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
@@ -574,6 +653,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "documents"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attachments_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization_articles"
+            referencedColumns: ["viewing_organization_id"]
           },
           {
             foreignKeyName: "attachments_organization_id_fkey"
@@ -2580,7 +2666,10 @@ export type Database = {
     }
     Functions: {
       cancel_document: { Args: { p_document: string }; Returns: undefined }
-      close_order: { Args: { p_closed?: boolean; p_order: string }; Returns: undefined }
+      close_order: {
+        Args: { p_closed?: boolean; p_order: string }
+        Returns: undefined
+      }
       create_credit_note: { Args: { p_invoice: string }; Returns: string }
       create_debit_note: { Args: { p_invoice: string }; Returns: string }
       create_invoice: { Args: { p_sources: string[] }; Returns: string }
@@ -2608,7 +2697,7 @@ export type Database = {
         Returns: string
       }
       issue_and_receive_invoice: {
-        Args: { p_invoice: string; p_received?: Json }
+        Args: { p_date?: string; p_invoice: string; p_received?: Json }
         Returns: string
       }
       issue_credit_note: {
@@ -2621,7 +2710,7 @@ export type Database = {
         Returns: string
       }
       receive_invoice: {
-        Args: { p_invoice: string; p_received?: Json }
+        Args: { p_date?: string; p_invoice: string; p_received?: Json }
         Returns: string
       }
     }

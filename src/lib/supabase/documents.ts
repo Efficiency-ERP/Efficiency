@@ -5,6 +5,7 @@ import type {
 } from "@/types/database"
 import type { DocType } from "@/lib/documents/kinds"
 import type { BillingState } from "@/lib/documents/invoicing"
+import type { AmountTax } from "@/lib/documents/amounts"
 import { overInvoicedInvoice, type GoodsLine } from "@/lib/documents/over-invoicing"
 import type { ProcessDocument, ProcessInput } from "@/lib/documents/process"
 
@@ -525,6 +526,8 @@ export type DraftLineInput = {
   printedCode?: string | null      // what the other side's paper says
   printedLabel?: string | null
   priceBaseQuantity?: number | null // the price is for this many base units; null = per base unit
+  printedAmount?: number | null     // the net amount on paper; undefined = leave as saved, null = calculate
+  otherTaxes?: Tax[]                // replaces the line's taxes other than VAT; undefined = leave
 }
 
 export type DraftVat = {
@@ -554,6 +557,8 @@ export type DraftInput = {
   lines: DraftLineInput[]
   originalLineIds: string[]
   origin?: "ai"                          // set when the document is created, never changed
+  // The document's own taxes and the total on paper; replaces them all. undefined = leave.
+  documentAmounts?: { taxes: AmountTax[]; printedTotal: number | null }
   delivery: {
     driver_contact_id: string | null
     vehicle: string | null
@@ -701,6 +706,11 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
       const vat = input.lines[index].vat
       if (vat) await setLineVat(id as string, lineId, vat, input.vatTaxIds)
     }
+    for (const [index, lineId] of lineIds) {
+      const { otherTaxes, printedAmount } = input.lines[index]
+      if (otherTaxes) await setOtherTaxes(id as string, lineId, otherTaxes, input.vatTaxIds)
+      if (printedAmount !== undefined) await setPrintedAmount(id as string, lineId, printedAmount)
+    }
 
     if (input.stampDuty && "add" in input.stampDuty) {
       const { error } = await supabase.from("price_components").insert({ document_id: id as string, line_id: null, ...taxComponent(input.stampDuty.add) })
@@ -709,6 +719,8 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
       const { error } = await supabase.from("price_components").delete().in("id", input.stampDuty.remove)
       if (error) throw error
     }
+    // last: the printed total closes over everything else
+    if (input.documentAmounts) await setDocumentAmounts(id as string, input.documentAmounts)
 
     const financials: { payment_terms?: string | null; due_date?: string | null; printed_total?: number | null } = {}
     if (input.paymentTermsChanged) financials.payment_terms = input.paymentTerms
@@ -763,18 +775,76 @@ async function setLineVat(documentId: string, lineId: string, vat: DraftVat, vat
   }
 }
 
+// The taxes of a line other than VAT.
+async function setOtherTaxes(documentId: string, lineId: string, taxes: Tax[], vatTaxIds: string[]): Promise<void> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("price_components").select("id, tax_id").eq("line_id", lineId).eq("type", "tax")
+  if (error) throw error
+  const others = (data || []).filter((c) => c.tax_id !== null && !vatTaxIds.includes(c.tax_id))
+  if (others.length) {
+    const res = await supabase.from("price_components").delete().in("id", others.map((c) => c.id))
+    if (res.error) throw res.error
+  }
+  if (taxes.length) {
+    const res = await supabase.from("price_components")
+      .insert(taxes.map((t) => ({ document_id: documentId, line_id: lineId, ...taxComponent(t) })))
+    if (res.error) throw res.error
+  }
+}
+
+async function setPrintedAmount(documentId: string, lineId: string, amount: number | null): Promise<void> {
+  const supabase = createClient()
+  const { error } = await supabase.from("price_components").delete()
+    .eq("line_id", lineId).eq("type", "charge").eq("method", "printed")
+  if (error) throw error
+  if (amount === null) return
+  const res = await supabase.from("price_components").insert({
+    document_id: documentId, line_id: lineId, type: "charge", code: "MONTANT-DOC", method: "printed",
+    value: amount, state: "applied", origin: "user", sequence: 100,
+  })
+  if (res.error) throw res.error
+}
+
+async function setDocumentAmounts(documentId: string, amounts: NonNullable<DraftInput["documentAmounts"]>): Promise<void> {
+  const supabase = createClient()
+  const taxes = await supabase.from("price_components").delete()
+    .eq("document_id", documentId).is("line_id", null).eq("type", "tax")
+  if (taxes.error) throw taxes.error
+  const total = await supabase.from("price_components").delete()
+    .eq("document_id", documentId).is("line_id", null).eq("type", "charge").eq("method", "printed")
+  if (total.error) throw total.error
+  const rows: Insert<"price_components">[] = amounts.taxes.map((a) => ({
+    document_id: documentId, line_id: null, ...taxComponent(a.tax), method: a.method, value: a.value,
+  }))
+  if (amounts.printedTotal !== null) {
+    rows.push({
+      document_id: documentId, line_id: null, type: "charge", code: "TOTAL-DOC", method: "printed",
+      value: amounts.printedTotal, state: "applied", origin: "user", sequence: 200,
+    })
+  }
+  if (rows.length === 0) return
+  const { error } = await supabase.from("price_components").insert(rows)
+  if (error) throw error
+}
+
 // ---- Purchases --------------------------------------------------------------
 
 // Creates the receipt of an issued supplier invoice. `received` gives the quantity per
 // invoice line, in the line's unit; a line left out takes what is still to receive.
-export async function receiveInvoice(id: string, received?: Record<string, number>): Promise<string | null> {
-  const { data, error } = await createClient().rpc("receive_invoice", { p_invoice: id, p_received: received ?? {} })
+// date: of the receipt; the database takes today instead when it is in the future or an
+// article of the invoice moved later.
+export async function receiveInvoice(id: string, received?: Record<string, number>, date?: string | null): Promise<string | null> {
+  const { data, error } = await createClient().rpc("receive_invoice", {
+    p_invoice: id, p_received: received ?? {}, p_date: date ?? undefined,
+  })
   if (error) throw error
   return data ?? null
 }
 
-export async function issueAndReceiveInvoice(id: string, received: Record<string, number>): Promise<string> {
-  const { data, error } = await createClient().rpc("issue_and_receive_invoice", { p_invoice: id, p_received: received })
+export async function issueAndReceiveInvoice(id: string, received: Record<string, number>, date?: string | null): Promise<string> {
+  const { data, error } = await createClient().rpc("issue_and_receive_invoice", {
+    p_invoice: id, p_received: received, p_date: date ?? undefined,
+  })
   if (error) throw error
   return data
 }

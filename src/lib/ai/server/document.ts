@@ -1,7 +1,9 @@
 // What the reading model is asked for, and the cleaning of its answer. Pure.
-import type { ReadDocument, ReadLine, ReadParty } from "../reading"
+import type { ReadDelivery, ReadDocument, ReadLine, ReadParty, ReadTax } from "../reading"
 
 export const MAX_LINES = 300
+const MAX_TAXES = 20
+const TAX_KINDS: ReadTax["kind"][] = ["vat", "fodec", "consumption_duty", "stamp_duty", "other"]
 
 const text = { type: ["string", "null"] }
 const num = { type: ["number", "null"] }
@@ -31,9 +33,12 @@ export const READ_SCHEMA = object({
     }),
   },
   total_net: num,
-  total_vat: num,
-  stamp_duty: num,
+  taxes: {
+    type: "array",
+    items: object({ kind: { type: "string", enum: TAX_KINDS }, label: { type: "string" }, rate: num, base: num, amount: num }),
+  },
   total: num,
+  delivery: object({ driver: text, vehicle: text, carrier: text, date: text, received: { type: "boolean" } }),
 })
 
 export const READ_INSTRUCTIONS = `You copy a business document into the given JSON format.
@@ -44,8 +49,15 @@ export const READ_INSTRUCTIONS = `You copy a business document into the given JS
 - Any language, including Arabic: keep names and labels exactly as printed.
 - "issuer" is who wrote the document, "recipient" who it is addressed to.
 - "references" are other document numbers printed on it (an order, a delivery note).
-- "lines": every line, in order, without sub-total lines. Headings naming a delivery note are not lines.
-  A deposit line for returnable crates is a line. The stamp duty (timbre) goes in "stamp_duty", not in the lines.
+- "lines": every line, in order. Sub-totals and carried-over amounts ("report", "à reporter") are not lines.
+  Headings naming a delivery note are not lines. A deposit line for returnable crates is a line.
+- "taxes": the taxes printed below the lines, one entry per tax and rate: "vat" (TVA), "fodec", "consumption_duty"
+  (droit de consommation), "stamp_duty" (timbre fiscal), else "other". "label" as printed; "rate" is a percentage.
+  A stamp duty is a tax, never a line.
+- "delivery": only what shows that the goods travelled with this paper or were taken over with it.
+  "driver", "vehicle" (number plate) and "carrier" only when printed or written. "date" is the delivery date.
+  "received" is true only with a signature or a stamp in a place meant for the reception of the goods; the
+  issuer's own stamp or signature does not count.
 - "unit_price" is the price of one printed unit; "discount_percent" and "vat_rate" are percentages.
 - "total" is the amount to pay, all taxes included. "currency" is the ISO code.`
 
@@ -65,6 +77,24 @@ export function realDate(v: unknown): string | null {
 function readParty(v: unknown): ReadParty {
   const p = isObject(v) ? v : {}
   return { name: str(p.name), tax_id: str(p.tax_id), phone: str(p.phone), email: str(p.email), address: str(p.address) }
+}
+
+function readTax(v: unknown): ReadTax | null {
+  if (!isObject(v)) return null
+  const tax: ReadTax = {
+    kind: TAX_KINDS.find((k) => k === v.kind) ?? "other",
+    label: str(v.label) ?? "",
+    rate: number(v.rate), base: number(v.base), amount: number(v.amount),
+  }
+  return tax.rate === null && tax.amount === null ? null : tax
+}
+
+function readDelivery(v: unknown): ReadDelivery {
+  const d = isObject(v) ? v : {}
+  return {
+    driver: str(d.driver), vehicle: str(d.vehicle), carrier: str(d.carrier), date: realDate(d.date),
+    received: d.received === true,
+  }
 }
 
 function readLine(v: unknown): ReadLine | null {
@@ -93,8 +123,8 @@ export function normalizeDocument(raw: unknown): ReadDocument | null {
     prices_include_vat: typeof raw.prices_include_vat === "boolean" ? raw.prices_include_vat : null,
     lines: raw.lines.map(readLine).filter((l): l is ReadLine => l !== null).slice(0, MAX_LINES),
     total_net: number(raw.total_net),
-    total_vat: number(raw.total_vat),
-    stamp_duty: number(raw.stamp_duty),
+    taxes: (Array.isArray(raw.taxes) ? raw.taxes : []).map(readTax).filter((t): t is ReadTax => t !== null).slice(0, MAX_TAXES),
     total: number(raw.total),
+    delivery: readDelivery(raw.delivery),
   }
 }

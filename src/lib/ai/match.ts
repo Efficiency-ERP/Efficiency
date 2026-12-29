@@ -71,8 +71,8 @@ export function sameTaxId(a: string | null | undefined, b: string | null | undef
   return x === y
 }
 
-// The type a printed title names, else null: also when it names two ("facture - bon de livraison").
-// But "facture d'avoir" is a credit note, and "facture proforma" a quote.
+// The type a printed title names, else null when it names two. But "facture d'avoir" is a
+// credit note, "facture proforma" a quote, and "facture - bon de livraison" an invoice.
 const TITLES: [ReadableType, RegExp][] = [
   ["purchase_credit_note", /avoir|credit note|note de credit|إشعار دائن|اشعار دائن/],
   ["purchase_quote", /devis|pro ?forma|offre de prix|quotation|عرض (أ|ا)سعار|فاتورة (أولية|اولية|شكلية)/],
@@ -81,10 +81,21 @@ const TITLES: [ReadableType, RegExp][] = [
   ["purchase_invoice", /facture|invoice|فاتورة/],
 ]
 
-export function typeFromTitle(title: string | null): ReadableType | null {
+const namedBy = (title: string | null) => {
   const printed = normalizeLabel(title)
-  if (!printed) return null
-  const named = TITLES.filter(([, words]) => words.test(printed)).map(([type]) => type)
+  return printed ? TITLES.filter(([, words]) => words.test(printed)).map(([type]) => type) : []
+}
+
+// "Facture - bon de livraison": one paper that is both.
+export function isInvoiceAndDelivery(title: string | null): boolean {
+  const named = namedBy(title)
+  return named.includes("purchase_invoice") && named.includes("receipt")
+    && !named.includes("purchase_credit_note") && !named.includes("purchase_quote")
+}
+
+export function typeFromTitle(title: string | null): ReadableType | null {
+  if (isInvoiceAndDelivery(title)) return "purchase_invoice"
+  const named = namedBy(title)
   return named.find((t) => t === "purchase_credit_note" || t === "purchase_quote") ?? single(named)
 }
 

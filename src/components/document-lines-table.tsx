@@ -33,6 +33,7 @@ export type LineVatProps = {
   isVat: (taxId: string | null) => boolean
   of: (line: LineState) => VatChoice
   exempt: boolean                               // the company recovers no VAT
+  onTotal?: boolean                             // the VAT is the document's, not the lines'
   onChange: (key: string, choice: VatChoice) => void
 }
 
@@ -56,10 +57,12 @@ type Props = {
   onRemove: (key: string) => void
   onComponent: (key: string, index: number, patch: Partial<ComponentState>) => void
   onAddDiscount: (key: string) => void
+  onCalculate: (key: string) => void                    // drops the line amount taken from the paper
 }
 
 // VAT select and "not deductible" box of one purchase line.
 function LineVat({ line, vat }: { line: LineState; vat: LineVatProps }) {
+  if (vat.onTotal) return <span className="text-muted-foreground">TVA : Sur le total</span>
   const { taxId, deductible } = vat.of(line)
   const chosen = line.components.find((c) => c.taxId === taxId)
   // a saved tax that is no longer valid stays selectable
@@ -205,7 +208,20 @@ export function DocumentLinesTable(p: Props) {
                       {l.priceBase > 1 && <div className="mt-1 text-xs text-muted-foreground">pour {numText(l.priceBase)} unités</div>}
                     </TableCell>
                   )}
-                  {type.calculated && <TableCell className="text-right">{l.netAmount === null ? "-" : money(l.netAmount)}</TableCell>}
+                  {type.calculated && (
+                    <TableCell className="text-right">
+                      {l.netAmount === null ? "-" : money(l.netAmount)}
+                      {l.docAmount !== null && (
+                        <div className="mt-1 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+                          Montant du document
+                          {editable && (
+                            <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-xs"
+                              onClick={() => p.onCalculate(l.key)}>Calculer</Button>
+                          )}
+                        </div>
+                      )}
+                    </TableCell>
+                  )}
                   {type.calculated && <TableCell className="text-right">{l.id ? money(taxTotal) : "-"}</TableCell>}
                   {editable && (
                     <TableCell>

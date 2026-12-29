@@ -48,8 +48,6 @@ export function PurchasesOverview() {
 
   const reload = useCallback(async () => { setData(await loadPurchaseProcess()) }, [])
   const { run, busyKey, actionError } = useProcessActions({ flow: "purchase", reload })
-  // after a file was read: the new draft shows
-  const refresh = () => { void reload().catch((err) => setError(errorMessage(err, "Le chargement a échoué"))) }
 
   const affaires = useMemo(() => {
     if (!data) return []
@@ -76,7 +74,7 @@ export function PurchasesOverview() {
       <SectionTabs tabs={PURCHASING_TABS} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold">Achats</h1>
-        <ReadDocumentButton openedFrom="purchase" onChanged={refresh} />
+        <ReadDocumentButton openedFrom="purchase" />
       </div>
       <PipelineBar boxes={pipeline} selected={stage} onSelect={setStage} className="lg:grid-cols-8" />
       {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}

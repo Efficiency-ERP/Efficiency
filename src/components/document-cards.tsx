@@ -21,13 +21,30 @@ export function StatusBadge({ doc }: { doc: { kind: string; subtype: string | nu
 }
 
 // Totals as calculated by the database (quotes, orders and invoices).
-export function TotalsBox({ financials, components = [], taxes = [] }: {
+export function TotalsBox({ financials, components = [], taxes = [], edit }: {
   financials: DocumentFinancials | null
   components?: PriceComponent[]
   taxes?: Tax[]
+  edit?: {                                   // drafts: amounts taken from the paper can be calculated again
+    total: boolean                           // asked, applied on saving
+    taxIds: string[]
+    onTotal: () => void
+    onTax: (taxId: string) => void
+    onVatOnLines?: () => void
+  }
 }) {
   const f = financials
   const taxRows = summarizeTaxes(components, taxes)
+  // the paper's line amounts are part of the net total, not charges
+  const lineGaps = components.filter((c) => c.line_id && c.method === "printed")
+    .reduce((s, c) => s + Number(c.computed_amount), 0)
+  const charges = Math.round((Number(f?.total_charges ?? 0) - lineGaps) * 1000) / 1000
+  const gap = components.find((c) => !c.line_id && c.type === "charge" && c.method === "printed")
+  const printedTaxes = new Set(components.filter((c) => !c.line_id && c.type === "tax" && c.method === "printed")
+    .map((c) => c.tax_id))
+  const recalculate = (asked: boolean, onClick: () => void) => (asked
+    ? <span className="text-xs text-muted-foreground">calculé à l&apos;enregistrement</span>
+    : <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={onClick}>Calculer</Button>)
   const row = (label: string, value: number | null | undefined, strong = false) => (
     <div className={`flex justify-between ${strong ? "border-t pt-2 font-semibold" : ""}`}>
       <span className={strong ? undefined : "text-muted-foreground"}>{label}</span>
@@ -39,18 +56,33 @@ export function TotalsBox({ financials, components = [], taxes = [] }: {
       <CardContent className="space-y-2 pt-6 text-sm">
         {row("Total HT", f?.total_net)}
         {row("Remises", f?.total_discounts)}
-        {f && Number(f.total_charges ?? 0) !== 0 && row("Frais", f.total_charges)}
+        {charges !== 0 && row("Frais", charges)}
         {taxRows.length === 0
           ? row("Taxes", f?.total_tax)
           : taxRows.map((t) => (
-            <div key={t.key} className="flex justify-between">
+            <div key={t.key} className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground">
                 {t.label} <span className="text-xs">sur {money(t.base)}</span>
               </span>
-              <span>{money(t.amount)}</span>
+              <span className="flex items-center gap-2">
+                {edit && t.taxId && printedTaxes.has(t.taxId) && recalculate(edit.taxIds.includes(t.taxId), () => edit.onTax(t.taxId!))}
+                {money(t.amount)}
+              </span>
             </div>
           ))}
+        {gap && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted-foreground">Écart avec le document</span>
+            <span className="flex items-center gap-2">
+              {edit && recalculate(edit.total, edit.onTotal)}
+              {money(gap.computed_amount)}
+            </span>
+          </div>
+        )}
         {row("Total TTC", f?.total, true)}
+        {edit?.onVatOnLines && (
+          <Button type="button" variant="outline" size="sm" onClick={edit.onVatOnLines}>Mettre la TVA sur les lignes</Button>
+        )}
       </CardContent>
     </Card>
   )

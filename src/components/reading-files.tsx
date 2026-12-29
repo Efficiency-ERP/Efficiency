@@ -127,7 +127,7 @@ export function FilesCard({ organizationId, documentId, files, loadError, reload
   )
 }
 
-function Original({ file }: { file: Attachment }) {
+export function Original({ file }: { file: Attachment }) {
   const [loaded, setLoaded] = useState<{ path: string; url: string | null } | null>(null)
   useEffect(() => {
     let cancelled = false

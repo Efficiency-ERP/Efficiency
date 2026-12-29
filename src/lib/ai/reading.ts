@@ -32,6 +32,24 @@ export type ReadLine = {
   amount: number | null
 }
 
+// A tax printed below the lines: one entry per tax and rate.
+export type ReadTax = {
+  kind: "vat" | "fodec" | "consumption_duty" | "stamp_duty" | "other"
+  label: string
+  rate: number | null                // percent
+  base: number | null
+  amount: number | null
+}
+
+// Signs that the goods travelled with this paper or were taken over with it.
+export type ReadDelivery = {
+  driver: string | null
+  vehicle: string | null             // plate
+  carrier: string | null
+  date: string | null                // delivery date, YYYY-MM-DD
+  received: boolean                  // signed or stamped in a place for the reception
+}
+
 export type ReadDocument = {
   title: string | null               // "FACTURE", "BON DE LIVRAISON"...
   issuer: ReadParty
@@ -44,9 +62,9 @@ export type ReadDocument = {
   prices_include_vat: boolean | null
   lines: ReadLine[]
   total_net: number | null
-  total_vat: number | null
-  stamp_duty: number | null
+  taxes: ReadTax[]                   // stamp duty included
   total: number | null               // amount to pay, all taxes included
+  delivery: ReadDelivery
 }
 
 // A choice among existing records. id null = none fits. `by` says how it was found:
@@ -85,7 +103,7 @@ export type ReadingCheck =
 export type UnusableReason = "unreadable" | "not_business"
 
 export type ReadingResult = {
-  version: 1
+  version: 2
   unusable: UnusableReason | null
   type: TypePick | null
   company: CompanyPick               // contact, lines and source are matched for this company and this type
