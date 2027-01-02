@@ -169,7 +169,8 @@ every line, every tax and the total. Each line and tax also has a box to keep it
   line, outside the net and the taxes).
 - **Tax printed only in the totals:** saved as a tax of the document, calculated on the net total, for invoices and credit
   notes. On quotes, orders and receipts it goes on each line, because their lines are later merged into other documents.
-  FODEC and a VAT that is not recovered always go on the lines: they are part of the stock cost.
+  FODEC and a VAT that is not recovered always go on the lines: they are part of the stock cost. The lines' FODEC is in the
+  base of a VAT held by the document.
 - A printed amount stays with its paper: a document made from it is calculated (the lines of a credit note keep theirs).
 - `amount_choices`: the choice remembered per company, contact and document type. Applied alone up to 0,100 DT of
   difference; above, the user is asked. Not applied when a line is not kept.
@@ -207,8 +208,6 @@ invoice's articles moved after it; otherwise the receipt is dated today.
 
 ## To settle
 
-0. FODEC printed on the lines is not in the base of a VAT printed on the total (difference of 0,295 DT on the test case). Correction
-   of `recalc_document` written and tested locally, waiting for approval.
 1. 10 to 20 real documents: clear PDFs, phone photos, at least one handwritten and one in Arabic. Compare the two reading models.
 2. Real cost per page, before setting quotas.
 3. Documents are sent to OpenAI: not used for training by default, kept in abuse logs up to 30 days. Pilot clients must

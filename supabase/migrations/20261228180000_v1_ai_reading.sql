@@ -333,7 +333,12 @@ begin
      where pc.document_id = d.id and pc.line_id is null and pc.state <> 'disabled' and pc.type = 'tax'
      order by pc.sequence, pc.created_at
   loop
-    v_base := t_net + v_compound;
+    -- FODEC held by the lines is part of the VAT base too
+    select t_net + v_compound + coalesce(sum(x.computed_amount), 0) into v_base
+      from public.price_components x
+      join public.taxes xt on xt.id = x.tax_id and xt.compounding
+     where x.document_id = d.id and x.line_id is not null and x.type = 'tax'
+       and x.state <> 'disabled' and x.sequence < c.sequence;
     if c.method = 'printed' and c.state <> 'manual' then
       select sum(x.computed_amount) into v_lines from public.price_components x
        where x.document_id = d.id and x.line_id is not null and x.tax_id = c.tax_id and x.state <> 'disabled';

@@ -35,6 +35,8 @@ export function calculateAmounts(input: { lines: AmountLine[]; documentTaxes: Am
     perTax.set(taxId, row)
   }
   const onLines = new Map<string, number>()
+  // the lines' compounding taxes (FODEC): part of the base of the document taxes after them
+  const compounding: { sequence: number; amount: number }[] = []
   let net = 0
   let tax = 0
 
@@ -48,7 +50,10 @@ export function calculateAmounts(input: { lines: AmountLine[]; documentTaxes: Am
     for (const t of [...l.taxes].sort((a, b) => a.sequence - b.sequence)) {
       const base = running + compound
       const amount = t.method === "percent" ? (base * Number(t.rate)) / 100 : Number(t.fixed_amount) * l.baseQuantity
-      if (t.compounding) compound += amount
+      if (t.compounding) {
+        compound += amount
+        compounding.push({ sequence: t.sequence, amount: round6(amount) })
+      }
       tax += amount
       add(t.id, base, amount)
       onLines.set(t.id, (onLines.get(t.id) ?? 0) + round6(amount))     // stored with 6 decimals
@@ -60,6 +65,7 @@ export function calculateAmounts(input: { lines: AmountLine[]; documentTaxes: Am
   let compound = 0
   for (const d of [...input.documentTaxes].sort((a, b) => a.tax.sequence - b.tax.sequence)) {
     let base = net + compound
+      + compounding.reduce((sum, t) => (t.sequence < d.tax.sequence ? sum + t.amount : sum), 0)
     let amount: number
     if (d.method === "printed") {
       const held = onLines.get(d.tax.id)
