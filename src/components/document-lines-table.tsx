@@ -1,8 +1,8 @@
 "use client"
 
 // The lines of a document: editable on a draft, read-only once issued.
-// Prices are per base unit. For quotes and orders, each line also shows what
-// the database calculated (net, discounts, taxes).
+// Prices are per base unit, or per printed unit on a line read from a paper. For quotes
+// and orders, each line also shows what the database calculated (net, discounts, taxes).
 import Link from "next/link"
 import { Fragment } from "react"
 import { Button } from "@/components/ui/button"
@@ -11,13 +11,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { frLabel } from "@/lib/labels"
 import { money } from "@/lib/documents/kinds"
-import { baseQuantity, type ComponentState, type LineState } from "@/lib/documents/draft"
+import { baseQuantity, isPrinted, numText, type ComponentState, type LineState } from "@/lib/documents/draft"
 import type { DocType } from "@/lib/documents/kinds"
 import type { ArticlePackaging, OrganizationArticle, Tax } from "@/types/database"
 
 const NONE = "__none__"
 
-export type LineWarning = { text: string; href?: string; action?: string }
+export type LineWarning = {
+  text: string
+  href?: string
+  action?: string
+  actions?: { label: string; onClick: () => void }[]
+}
 
 export type LineQuantities = { ordered: number; delivered: number; remaining: number }
 
@@ -28,6 +33,7 @@ export type LineVatProps = {
   isVat: (taxId: string | null) => boolean
   of: (line: LineState) => VatChoice
   exempt: boolean                               // the company recovers no VAT
+  onTotal?: boolean                             // the VAT is the document's, not the lines'
   onChange: (key: string, choice: VatChoice) => void
 }
 
@@ -51,10 +57,12 @@ type Props = {
   onRemove: (key: string) => void
   onComponent: (key: string, index: number, patch: Partial<ComponentState>) => void
   onAddDiscount: (key: string) => void
+  onCalculate: (key: string) => void                    // drops the line amount taken from the paper
 }
 
 // VAT select and "not deductible" box of one purchase line.
 function LineVat({ line, vat }: { line: LineState; vat: LineVatProps }) {
+  if (vat.onTotal) return <span className="text-muted-foreground">TVA : Sur le total</span>
   const { taxId, deductible } = vat.of(line)
   const chosen = line.components.find((c) => c.taxId === taxId)
   // a saved tax that is no longer valid stays selectable
@@ -148,6 +156,11 @@ export function DocumentLinesTable(p: Props) {
                       <span>{l.description || (article ? articleLabel(article) : "")}</span>
                     )}
                     {l.crateOf && <div className="mt-1 text-xs text-muted-foreground">Consigne liée au conditionnement</div>}
+                    {isPrinted(l) && (
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        Sur le document : {[l.printedCode, l.printedLabel].filter(Boolean).join(" — ")}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="min-w-[160px]">
                     {editable && options.length > 0 ? (
@@ -192,9 +205,23 @@ export function DocumentLinesTable(p: Props) {
                       ) : (
                         <span>{l.unitPrice === "" ? "" : money(Number(l.unitPrice.replace(",", ".")))}</span>
                       )}
+                      {l.priceBase > 1 && <div className="mt-1 text-xs text-muted-foreground">pour {numText(l.priceBase)} unités</div>}
                     </TableCell>
                   )}
-                  {type.calculated && <TableCell className="text-right">{l.netAmount === null ? "-" : money(l.netAmount)}</TableCell>}
+                  {type.calculated && (
+                    <TableCell className="text-right">
+                      {l.netAmount === null ? "-" : money(l.netAmount)}
+                      {l.docAmount !== null && (
+                        <div className="mt-1 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+                          Montant du document
+                          {editable && (
+                            <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-xs"
+                              onClick={() => p.onCalculate(l.key)}>Calculer</Button>
+                          )}
+                        </div>
+                      )}
+                    </TableCell>
+                  )}
                   {type.calculated && <TableCell className="text-right">{l.id ? money(taxTotal) : "-"}</TableCell>}
                   {editable && (
                     <TableCell>
@@ -203,7 +230,7 @@ export function DocumentLinesTable(p: Props) {
                   )}
                 </TableRow>
 
-                {type.calculated && (l.components.length > 0 || (editable && (l.id || (p.vat && (l.articleId || l.free))))) && (
+                {type.calculated && (l.components.length > 0 || (editable && (l.id || (p.vat && (l.articleId || l.free || l.printedLabel))))) && (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={columns} className="bg-muted/20 py-2">
                       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
@@ -247,8 +274,15 @@ export function DocumentLinesTable(p: Props) {
                 {warnings.map((w) => (
                   <TableRow key={`${l.key}-${w.text}`} className="hover:bg-transparent">
                     <TableCell colSpan={columns} className="py-1">
-                      <div className="flex items-center justify-between rounded-md bg-amber-50 px-3 py-1.5 text-sm text-amber-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-amber-50 px-3 py-1.5 text-sm text-amber-800">
                         <span>{w.text}</span>
+                        {w.actions && (
+                          <span className="flex flex-wrap gap-2">
+                            {w.actions.map((a) => (
+                              <Button key={a.label} type="button" size="sm" variant="outline" onClick={a.onClick}>{a.label}</Button>
+                            ))}
+                          </span>
+                        )}
                         {w.href && (
                           <Button asChild size="sm" variant="outline"><Link href={w.href}>{w.action ?? "Corriger"}</Link></Button>
                         )}

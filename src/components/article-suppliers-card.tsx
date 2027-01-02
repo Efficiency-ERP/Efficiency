@@ -1,6 +1,6 @@
 "use client"
 
-// Each supplier's own code and wording for one article.
+// Each supplier's own codes and wordings for one article (several per supplier are allowed).
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Pencil, Trash2 } from "lucide-react"
@@ -29,8 +29,7 @@ export function ArticleSuppliersCard({ article }: { article: ArticleWithTaxes })
   }, [article.id])
 
   const editable = organizations.some((o) => o.tenant_id === article.tenant_id && (roles[o.id] === "admin" || roles[o.id] === "member"))
-  const taken = new Set(refs.filter((r) => r.id !== form.id).map((r) => r.supplier_id))
-  const suppliers = contacts.filter((c) => c.tenant_id === article.tenant_id && !taken.has(c.id)
+  const suppliers = contacts.filter((c) => c.tenant_id === article.tenant_id
     && ((c.active && c.roles.includes("supplier")) || c.id === form.supplier))
 
   const run = async (fn: () => Promise<void>) => {

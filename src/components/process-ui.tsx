@@ -5,6 +5,7 @@
 import { Fragment, useCallback, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { confirmAction } from "@/components/confirm-dialog"
 import { StatusBadge } from "@/components/document-cards"
 import { Badge } from "@/components/ui/badge"
 import { SplitButton, type SplitButtonItem, type SplitButtonPrimary } from "@/components/ui/split-button"
@@ -57,7 +58,7 @@ export function useProcessActions({ flow, reload, onConfirmDelivery }: {
       return
     }
     if ((action.kind === "cancel" || action.kind === "delete_draft" || action.kind === "close_order")
-      && action.confirm && !window.confirm(action.confirm)) return
+      && action.confirm && !(await confirmAction(action.confirm))) return
     setBusyKey(actionKey(action))
     setActionError(null)
     try {

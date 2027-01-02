@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { SectionTabs } from "@/components/section-tabs"
 import { ConfirmDeliveryDialog } from "@/components/confirm-delivery-dialog"
+import { ReadDocumentButton } from "@/components/reading-read-button"
 import { DocumentsCell, NextStep, PipelineBar, Timeline, localToday, useProcessActions } from "@/components/process-ui"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useOrganizationSelection } from "@/contexts/organization-context"
@@ -71,7 +72,10 @@ export function SalesOverview() {
   return (
     <div className="space-y-4">
       <SectionTabs tabs={SALES_TABS} />
-      <h1 className="text-2xl font-bold">Ventes</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">Ventes</h1>
+        <ReadDocumentButton openedFrom="sale" />
+      </div>
       <PipelineBar boxes={pipeline} selected={stage} onSelect={setStage} className="lg:grid-cols-8" />
       {error && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>}
       {actionError && <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">{actionError}</div>}

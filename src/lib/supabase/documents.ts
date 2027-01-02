@@ -5,6 +5,7 @@ import type {
 } from "@/types/database"
 import type { DocType } from "@/lib/documents/kinds"
 import type { BillingState } from "@/lib/documents/invoicing"
+import type { AmountTax } from "@/lib/documents/amounts"
 import { overInvoicedInvoice, type GoodsLine } from "@/lib/documents/over-invoicing"
 import type { ProcessDocument, ProcessInput } from "@/lib/documents/process"
 
@@ -522,6 +523,11 @@ export type DraftLineInput = {
   unitPrice: number | null         // ignored when the document has no price; null = empty (purchases only)
   components: DraftComponentInput[]
   vat: DraftVat | null             // purchases: the VAT to set on this line; null = leave as the database has it
+  printedCode?: string | null      // what the other side's paper says
+  printedLabel?: string | null
+  priceBaseQuantity?: number | null // the price is for this many base units; null = per base unit
+  printedAmount?: number | null     // the net amount on paper; undefined = leave as saved, null = calculate
+  otherTaxes?: Tax[]                // replaces the line's taxes other than VAT; undefined = leave
 }
 
 export type DraftVat = {
@@ -550,6 +556,9 @@ export type DraftInput = {
   vatTaxIds: string[]                    // ids of the VAT taxes, to find a line's VAT component
   lines: DraftLineInput[]
   originalLineIds: string[]
+  origin?: "ai"                          // set when the document is created, never changed
+  // The document's own taxes and the total on paper; replaces them all. undefined = leave.
+  documentAmounts?: { taxes: AmountTax[]; printedTotal: number | null }
   delivery: {
     driver_contact_id: string | null
     vehicle: string | null
@@ -596,6 +605,7 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
       .insert({
         organization_id: input.organizationId, kind: type.kind, subtype: type.subtype, flow: type.flow,
         date: input.date, contact_id: input.contactId, ...extra,
+        ...(input.origin ? { origin: input.origin } : {}),
       })
       .select("id").single()
     if (error) throw error
@@ -618,6 +628,7 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
     const row = {
       document_id: id as string, position: index, article_id: l.articleId, description: l.description,
       unit_id: l.unitId, quantity: l.quantity, packaging_id: l.packagingId,
+      printed_code: l.printedCode ?? null, printed_label: l.printedLabel ?? null,
     }
     if (l.id && keptIds.has(l.id)) {
       lineIds.set(index, l.id)
@@ -632,6 +643,7 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
     const { error } = await supabase.from("document_lines").update({
       position: index, article_id: l.articleId, description: l.description,
       unit_id: l.unitId, quantity: l.quantity, packaging_id: l.packagingId,
+      printed_code: l.printedCode ?? null, printed_label: l.printedLabel ?? null,
     }).eq("id", lineId)
     if (error) throw error
   }
@@ -658,10 +670,12 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
           if (taxes.error) throw taxes.error
         }
       } else if (isNew || !l.priceId) {
-        const { error } = await supabase.from("document_line_prices").insert({ line_id: lineId, unit_price: l.unitPrice })
+        const { error } = await supabase.from("document_line_prices")
+          .insert({ line_id: lineId, unit_price: l.unitPrice, price_base_quantity: l.priceBaseQuantity ?? null })
         if (error) throw error
       } else if (l.priceChanged) {
-        const { error } = await supabase.from("document_line_prices").update({ unit_price: l.unitPrice }).eq("id", l.priceId)
+        const { error } = await supabase.from("document_line_prices")
+          .update({ unit_price: l.unitPrice, price_base_quantity: l.priceBaseQuantity ?? null }).eq("id", l.priceId)
         if (error) throw error
       }
     }
@@ -670,8 +684,10 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
   if (type.calculated) {
     for (const [index, lineId] of lineIds) {
       const l = input.lines[index]
-      if (!(l.id && keptIds.has(l.id))) continue
+      const kept = !!(l.id && keptIds.has(l.id))
       for (const c of l.components) {
+        // a new line only takes the components added on screen: those with an id belong to the line it replaces
+        if (!kept && c.id) continue
         if (c.id && c.changed) {
           const { error } = await supabase.from("price_components").update({ value: c.value, state: c.state }).eq("id", c.id)
           if (error) throw error
@@ -690,6 +706,11 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
       const vat = input.lines[index].vat
       if (vat) await setLineVat(id as string, lineId, vat, input.vatTaxIds)
     }
+    for (const [index, lineId] of lineIds) {
+      const { otherTaxes, printedAmount } = input.lines[index]
+      if (otherTaxes) await setOtherTaxes(id as string, lineId, otherTaxes, input.vatTaxIds)
+      if (printedAmount !== undefined) await setPrintedAmount(id as string, lineId, printedAmount)
+    }
 
     if (input.stampDuty && "add" in input.stampDuty) {
       const { error } = await supabase.from("price_components").insert({ document_id: id as string, line_id: null, ...taxComponent(input.stampDuty.add) })
@@ -698,6 +719,8 @@ async function writeDraft(input: DraftInput, onCreated: (id: string) => void): P
       const { error } = await supabase.from("price_components").delete().in("id", input.stampDuty.remove)
       if (error) throw error
     }
+    // last: the printed total closes over everything else
+    if (input.documentAmounts) await setDocumentAmounts(id as string, input.documentAmounts)
 
     const financials: { payment_terms?: string | null; due_date?: string | null; printed_total?: number | null } = {}
     if (input.paymentTermsChanged) financials.payment_terms = input.paymentTerms
@@ -752,18 +775,76 @@ async function setLineVat(documentId: string, lineId: string, vat: DraftVat, vat
   }
 }
 
+// The taxes of a line other than VAT.
+async function setOtherTaxes(documentId: string, lineId: string, taxes: Tax[], vatTaxIds: string[]): Promise<void> {
+  const supabase = createClient()
+  const { data, error } = await supabase.from("price_components").select("id, tax_id").eq("line_id", lineId).eq("type", "tax")
+  if (error) throw error
+  const others = (data || []).filter((c) => c.tax_id !== null && !vatTaxIds.includes(c.tax_id))
+  if (others.length) {
+    const res = await supabase.from("price_components").delete().in("id", others.map((c) => c.id))
+    if (res.error) throw res.error
+  }
+  if (taxes.length) {
+    const res = await supabase.from("price_components")
+      .insert(taxes.map((t) => ({ document_id: documentId, line_id: lineId, ...taxComponent(t) })))
+    if (res.error) throw res.error
+  }
+}
+
+async function setPrintedAmount(documentId: string, lineId: string, amount: number | null): Promise<void> {
+  const supabase = createClient()
+  const { error } = await supabase.from("price_components").delete()
+    .eq("line_id", lineId).eq("type", "charge").eq("method", "printed")
+  if (error) throw error
+  if (amount === null) return
+  const res = await supabase.from("price_components").insert({
+    document_id: documentId, line_id: lineId, type: "charge", code: "MONTANT-DOC", method: "printed",
+    value: amount, state: "applied", origin: "user", sequence: 100,
+  })
+  if (res.error) throw res.error
+}
+
+async function setDocumentAmounts(documentId: string, amounts: NonNullable<DraftInput["documentAmounts"]>): Promise<void> {
+  const supabase = createClient()
+  const taxes = await supabase.from("price_components").delete()
+    .eq("document_id", documentId).is("line_id", null).eq("type", "tax")
+  if (taxes.error) throw taxes.error
+  const total = await supabase.from("price_components").delete()
+    .eq("document_id", documentId).is("line_id", null).eq("type", "charge").eq("method", "printed")
+  if (total.error) throw total.error
+  const rows: Insert<"price_components">[] = amounts.taxes.map((a) => ({
+    document_id: documentId, line_id: null, ...taxComponent(a.tax), method: a.method, value: a.value,
+  }))
+  if (amounts.printedTotal !== null) {
+    rows.push({
+      document_id: documentId, line_id: null, type: "charge", code: "TOTAL-DOC", method: "printed",
+      value: amounts.printedTotal, state: "applied", origin: "user", sequence: 200,
+    })
+  }
+  if (rows.length === 0) return
+  const { error } = await supabase.from("price_components").insert(rows)
+  if (error) throw error
+}
+
 // ---- Purchases --------------------------------------------------------------
 
 // Creates the receipt of an issued supplier invoice. `received` gives the quantity per
 // invoice line, in the line's unit; a line left out takes what is still to receive.
-export async function receiveInvoice(id: string, received?: Record<string, number>): Promise<string | null> {
-  const { data, error } = await createClient().rpc("receive_invoice", { p_invoice: id, p_received: received ?? {} })
+// date: of the receipt; the database takes today instead when it is in the future or an
+// article of the invoice moved later.
+export async function receiveInvoice(id: string, received?: Record<string, number>, date?: string | null): Promise<string | null> {
+  const { data, error } = await createClient().rpc("receive_invoice", {
+    p_invoice: id, p_received: received ?? {}, p_date: date ?? undefined,
+  })
   if (error) throw error
   return data ?? null
 }
 
-export async function issueAndReceiveInvoice(id: string, received: Record<string, number>): Promise<string> {
-  const { data, error } = await createClient().rpc("issue_and_receive_invoice", { p_invoice: id, p_received: received })
+export async function issueAndReceiveInvoice(id: string, received: Record<string, number>, date?: string | null): Promise<string> {
+  const { data, error } = await createClient().rpc("issue_and_receive_invoice", {
+    p_invoice: id, p_received: received, p_date: date ?? undefined,
+  })
   if (error) throw error
   return data
 }

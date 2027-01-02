@@ -130,6 +130,13 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
         : "Arrêté le présent document à la somme de"
   const taxOf = (taxId: string | null) => taxes.find((t) => t.id === taxId)
 
+  // several references per article: the most recently updated one that has a code
+  const refOf = (articleId: string | null) => {
+    const own = supplierRefs.filter((r) => r.article_id === articleId)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    return own.find((r) => r.supplier_code) ?? own[0]
+  }
+
   const lines = full.lines.map((l) => {
     const comps = full.components.filter((c) => c.line_id === l.id && c.state !== "disabled")
     const discounts = comps.filter((c) => c.type === "discount")
@@ -139,7 +146,7 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       : formatAmount(discounts.reduce((s, c) => s + Math.abs(Number(c.computed_amount)), 0))
     return {
       line: l,
-      ref: supplierRefs.find((r) => r.article_id === l.article_id),
+      ref: refOf(l.article_id),
       packaging: packagings.find((p) => p.id === l.packaging_id),
       discount,
       vatRate: vat ? `${Number(vat.value)} %` : "",
@@ -147,6 +154,11 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
   })
 
   const summary = summarizeTaxes(full.components, taxes)
+  // the paper's line amounts are part of the net total; its total has a row of its own
+  const lineGaps = full.components.filter((c) => c.line_id && c.method === "printed")
+    .reduce((s, c) => s + Number(c.computed_amount), 0)
+  const charges = Math.round((Number(financials?.total_charges ?? 0) - lineGaps) * 1000) / 1000
+  const totalGap = full.components.find((c) => !c.line_id && c.type === "charge" && c.method === "printed")
   const watermark = doc.status === "draft" ? "BROUILLON" : doc.status === "cancelled" ? "ANNULÉ" : null
 
   const cell = "border px-1.5 py-1 break-words"
@@ -222,7 +234,14 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
       <td className={cell}>{ref?.raw_label || line.description}</td>
       <td className={cell}>{packaging ? `${packaging.name} (${Number(packaging.units_per_package)})` : ""}</td>
       <td className={`${cell} text-right`}>{Number(line.quantity)}</td>
-      {type.priced && <td className={`${cell} text-right`}>{line.price ? formatAmount(line.price.unit_price) : ""}</td>}
+      {type.priced && (
+        <td className={`${cell} text-right`}>
+          {line.price ? formatAmount(line.price.unit_price) : ""}
+          {Number(line.price?.price_base_quantity ?? 1) !== 1 && (
+            <div className="text-xs">pour {Number(line.price?.price_base_quantity)} unités</div>
+          )}
+        </td>
+      )}
       {calculated && <td className={`${cell} text-right`}>{discount}</td>}
       {calculated && <td className={`${cell} text-right`}>{line.price?.net_amount != null ? formatAmount(line.price.net_amount) : ""}</td>}
       {calculated && <td className={`${cell} text-right`}>{vatRate}</td>}
@@ -237,8 +256,8 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
             <tbody>
               <tr><td className={cell}>Total HT</td><td className={`${cell} text-right`}>{money(financials?.total_net)}</td></tr>
               <tr><td className={cell}>Remises</td><td className={`${cell} text-right`}>{money(financials?.total_discounts)}</td></tr>
-              {Number(financials?.total_charges ?? 0) !== 0 && (
-                <tr><td className={cell}>Frais</td><td className={`${cell} text-right`}>{money(financials?.total_charges)}</td></tr>
+              {charges !== 0 && (
+                <tr><td className={cell}>Frais</td><td className={`${cell} text-right`}>{money(charges)}</td></tr>
               )}
               {summary.length === 0
                 ? <tr><td className={cell}>Taxes</td><td className={`${cell} text-right`}>{money(financials?.total_tax)}</td></tr>
@@ -248,6 +267,12 @@ export function DocumentPrint({ sheet }: { sheet: Sheet }) {
                     <td className={`${cell} text-right`}>{money(r.amount)}</td>
                   </tr>
                 ))}
+              {totalGap && Number(totalGap.computed_amount) !== 0 && (
+                <tr>
+                  <td className={cell}>Écart avec le document</td>
+                  <td className={`${cell} text-right`}>{money(totalGap.computed_amount)}</td>
+                </tr>
+              )}
               <tr className="font-bold"><td className={cell}>Total TTC</td><td className={`${cell} text-right`}>{money(financials?.total)}</td></tr>
             </tbody>
           </table>

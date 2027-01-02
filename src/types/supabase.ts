@@ -14,6 +14,153 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_readings: {
+        Row: {
+          attachment_id: string | null
+          created_at: string
+          created_by: string | null
+          credits: number
+          error: string | null
+          id: string
+          organization_id: string | null
+          pages: number
+          result: Json | null
+          status: string
+          updated_at: string
+          usage: Json | null
+        }
+        ComputedFields: never
+        Insert: {
+          attachment_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          credits?: number
+          error?: string | null
+          id?: string
+          organization_id?: string | null
+          pages: number
+          result?: Json | null
+          status?: string
+          updated_at?: string
+          usage?: Json | null
+        }
+        Update: {
+          attachment_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          credits?: number
+          error?: string | null
+          id?: string
+          organization_id?: string | null
+          pages?: number
+          result?: Json | null
+          status?: string
+          updated_at?: string
+          usage?: Json | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ai_readings_attachment_id_fkey"
+            columns: ["attachment_id"]
+            isOneToOne: false
+            referencedRelation: "attachments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ai_readings_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ai_readings_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization_articles"
+            referencedColumns: ["viewing_organization_id"]
+          },
+          {
+            foreignKeyName: "ai_readings_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      amount_choices: {
+        Row: {
+          contact_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          kind: string
+          lines: string
+          organization_id: string
+          subtype: string | null
+          taxes: string
+          total: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          kind: string
+          lines?: string
+          organization_id: string
+          subtype?: string | null
+          taxes?: string
+          total?: string
+          updated_at?: string
+        }
+        Update: {
+          contact_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          kind?: string
+          lines?: string
+          organization_id?: string
+          subtype?: string | null
+          taxes?: string
+          total?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "amount_choices_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "amount_choices_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "amount_choices_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization_articles"
+            referencedColumns: ["viewing_organization_id"]
+          },
+          {
+            foreignKeyName: "amount_choices_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       article_barcodes: {
         Row: {
           article_id: string
@@ -447,6 +594,78 @@ export type Database = {
             columns: ["tenant_id"]
             isOneToOne: false
             referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      attachments: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          document_id: string | null
+          file_name: string
+          id: string
+          mime_type: string
+          organization_id: string | null
+          sha256: string
+          size_bytes: number
+          storage_path: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          document_id?: string | null
+          file_name: string
+          id?: string
+          mime_type: string
+          organization_id?: string | null
+          sha256: string
+          size_bytes: number
+          storage_path: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          document_id?: string | null
+          file_name?: string
+          id?: string
+          mime_type?: string
+          organization_id?: string | null
+          sha256?: string
+          size_bytes?: number
+          storage_path?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "attachments_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attachments_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "documents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attachments_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization_articles"
+            referencedColumns: ["viewing_organization_id"]
+          },
+          {
+            foreignKeyName: "attachments_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
         ]
@@ -910,6 +1129,8 @@ export type Database = {
           id: string
           packaging_id: string | null
           position: number
+          printed_code: string | null
+          printed_label: string | null
           quantity: number
           unit_id: string | null
           updated_at: string
@@ -926,6 +1147,8 @@ export type Database = {
           id?: string
           packaging_id?: string | null
           position?: number
+          printed_code?: string | null
+          printed_label?: string | null
           quantity: number
           unit_id?: string | null
           updated_at?: string
@@ -941,6 +1164,8 @@ export type Database = {
           id?: string
           packaging_id?: string | null
           position?: number
+          printed_code?: string | null
+          printed_label?: string | null
           quantity?: number
           unit_id?: string | null
           updated_at?: string
@@ -1129,6 +1354,7 @@ export type Database = {
           kind: string
           number: string | null
           organization_id: string
+          origin: string
           series_id: string | null
           service_period_end: string | null
           service_period_start: string | null
@@ -1151,6 +1377,7 @@ export type Database = {
           kind: string
           number?: string | null
           organization_id: string
+          origin?: string
           series_id?: string | null
           service_period_end?: string | null
           service_period_start?: string | null
@@ -1172,6 +1399,7 @@ export type Database = {
           kind?: string
           number?: string | null
           organization_id?: string
+          origin?: string
           series_id?: string | null
           service_period_end?: string | null
           service_period_start?: string | null
@@ -2033,6 +2261,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           id: string
+          normalized_label: string | null
           raw_label: string | null
           supplier_code: string | null
           supplier_id: string
@@ -2045,6 +2274,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          normalized_label?: never
           raw_label?: string | null
           supplier_code?: string | null
           supplier_id: string
@@ -2056,6 +2286,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          normalized_label?: never
           raw_label?: string | null
           supplier_code?: string | null
           supplier_id?: string
@@ -2435,7 +2666,10 @@ export type Database = {
     }
     Functions: {
       cancel_document: { Args: { p_document: string }; Returns: undefined }
-      close_order: { Args: { p_closed?: boolean; p_order: string }; Returns: undefined }
+      close_order: {
+        Args: { p_closed?: boolean; p_order: string }
+        Returns: undefined
+      }
       create_credit_note: { Args: { p_invoice: string }; Returns: string }
       create_debit_note: { Args: { p_invoice: string }; Returns: string }
       create_invoice: { Args: { p_sources: string[] }; Returns: string }
@@ -2463,7 +2697,7 @@ export type Database = {
         Returns: string
       }
       issue_and_receive_invoice: {
-        Args: { p_invoice: string; p_received?: Json }
+        Args: { p_date?: string; p_invoice: string; p_received?: Json }
         Returns: string
       }
       issue_credit_note: {
@@ -2476,7 +2710,7 @@ export type Database = {
         Returns: string
       }
       receive_invoice: {
-        Args: { p_invoice: string; p_received?: Json }
+        Args: { p_date?: string; p_invoice: string; p_received?: Json }
         Returns: string
       }
     }

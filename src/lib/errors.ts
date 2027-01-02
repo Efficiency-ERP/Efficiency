@@ -4,7 +4,7 @@ export function errorMessage(err: unknown, fallback = "L'enregistrement a échou
   if (!e) return fallback
   if (e.code === "23505") {
     if (e.message?.includes("documents_supplier_number_key")) return "Ce numéro de facture fournisseur est déjà enregistré"
-    if (e.message?.includes("supplier_article_refs")) return "Ce fournisseur a déjà une référence pour cet article"
+    if (e.message?.includes("supplier_article_refs")) return "Ce code ou ce libellé est déjà relié à un article pour ce fournisseur"
     if (e.message?.includes("tax_id")) return "Ce matricule fiscal est déjà utilisé par un autre contact"
     if (e.message?.includes("code")) return "Ce code est déjà utilisé"
     if (e.message?.includes("barcode")) return "Ce code-barres est déjà utilisé"
@@ -22,6 +22,12 @@ export function errorMessage(err: unknown, fallback = "L'enregistrement a échou
 function documentErrorMessage(message: string | undefined): string | null {
   if (!message) return null
   const m = message
+  // files (checked first: "cannot be changed" also appears below)
+  if (m.includes("the file of an issued document is kept")) return "Le fichier d'un document émis ou annulé est conservé"
+  if (m.includes("attachments: a file cannot be changed")) return "Un fichier ne se modifie pas : ajoutez-en un autre"
+  if (m.includes("the company of a file changes only while it has no document")) return "La société d'un fichier ne se change que tant qu'il n'est joint à aucun document"
+  if (m.includes("a file is stored in the folder of the person who adds it")) return "Ce fichier n'a pas pu être enregistré sous votre nom : reconnectez-vous et ajoutez-le à nouveau"
+  if (m.includes("the file and the document must be in the same company")) return "Le fichier et le document doivent être de la même société"
   if (m.includes("choose a contact before issuing")) return "Choisissez un contact avant de continuer"
   if (m.includes("add at least one line before issuing")) return "Ajoutez au moins une ligne avant d'émettre le document"
   if (m.includes("only a draft can be issued")) return "Seul un brouillon peut être émis"
